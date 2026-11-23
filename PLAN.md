@@ -62,21 +62,27 @@
 
 ## 6. PLAN DE TRABAJO DETALLADO (7 FASES)
 
-### Fase 1: Ingeniería Inversa y Extracción de Recursos
-1. Montar la ISO en Linux (`sudo mount -o loop encarta.iso /mnt/iso`) e inventariar extensiones y tamaños de archivo.
-2. Probar extracción estándar con `7z x`, `cabextract` y `extract_chmLib`.
-3. Analizar cabeceras binarias de archivos propietarios no estándar (`.its`, `.enc`, `.wtr`) usando `file`, `binwalk`, `hexdump` y scripts en Python.
-4. Escribir el script automatizado `extract_and_convert.py` que extraiga todo y ejecute `ffmpeg` en lote.
+### Fase 1: Ingeniería Inversa y Extracción de Recursos [COMPLETADA]
+1. [x] Montar la ISO en Linux e inventariar extensiones y tamaños de archivo.
+2. [x] Probar extracción estándar con `7z x`, `cabextract` y `extract_chmLib`.
+3. [x] Analizar cabeceras binarias y descompresión de `.AKC` (" CKA" / Huffman Dict) con `MSENCDAT.DLL` en C nativo (`scripts/decompress_akc.c`).
+4. [x] Escribir el script automatizado `extract_and_convert.py` que extrae todo sin root y ejecuta `ffmpeg` en lote.
 
-### Fase 2: Motor de Indexación y Sistema de Paquetes
-1. Implementar el validador de `manifest.json`.
-2. Crear el generador de base de datos SQLite + índice FTS5.
-3. Permitir fusión de categorías entre el paquete clásico y paquetes nuevos.
+### Fase 2: Motor de Indexación y Sistema de Paquetes [COMPLETADA]
+1. [x] Implementar el generador de `manifest.json` y `categories.json` con los 10 mundos y 61 subcategorías.
+2. [x] Crear el generador de base de datos SQLite + índice FTS5 (`catalog.db`) con tokenizer `unicode61`.
+3. [x] Extracción y conversión completa de todo el acervo educativo hacia `~/.local/share/inti-encarta/packs/00_encarta_clasico/`:
+   - 749 artículos en JSON estructurado con HTML5 limpio y texto plano.
+   - 6,719 imágenes y miniaturas convertidas a formato `.webp`.
+   - 59 videos infantiles convertidos a formato abierto `.webm`.
+   - 175 pistas de audio y narraciones convertidas a `.ogg`.
+   - 1,011 animaciones y actividades interactivas (.swf, .dcr, .cct, .iax) inventariadas.
+   - 0 enlaces multimedia rotos verificados.
 
-### Fase 3: Prototipo del Motor Gráfico e Interfaz (MVP)
+### Fase 3: Prototipo del Motor Gráfico e Interfaz (MVP) [SIGUIENTE HITO]
 1. Configurar el proyecto en el stack elegido (Godot 4 o Tauri).
-2. Implementar Pantalla Principal Ilustrada (mundos/áreas temáticas).
-3. Implementar Visor de Artículos (texto, galería con zoom, audio Read-Aloud y video).
+2. Implementar Pantalla Principal Ilustrada (los 10 mundos temáticos).
+3. Implementar Visor de Artículos (texto HTML5, galería multimedia con zoom, audio y video nativo).
 4. Implementar barra de búsqueda global (FTS5) e historial de navegación.
 
 ### Fase 4: Recreación de Minijuegos y Actividades Interactivas
@@ -102,48 +108,47 @@
 ## 7. ESTADO ACTUAL DEL PROYECTO (BITÁCORA DE CONTEXTO)
 
 ### Fase actual
-**Fase 1 — Extracción e Ingeniería Inversa: COMPLETADA.**
-**Fase 2 — Motor de Indexación y Sistema de Paquetes: INICIADA Y OPERATIVA.**
+- **Fase 1 — Extracción e Ingeniería Inversa: CERRADA Y COMPLETADA (100%).**
+- **Fase 2 — Motor de Indexación y Sistema de Paquetes: CERRADA Y COMPLETADA (100%).**
+- **Fase 3 — Prototipo del Motor Gráfico e Interfaz (MVP): EN COMIENZO.**
 
-Pipeline definitivo automatizado implementado en `scripts/extract_and_convert.py` y `scripts/decompress_akc.c`. Prueba real ejecutada con éxito (`--limit 10`), generando el paquete `00_encarta_clasico` y el índice SQLite FTS5 `catalog.db` con cero enlaces multimedia rotos.
+### Métricas Oficiales de la Extracción Completa (`~/.local/share/inti-encarta/`)
+- **Artículos:** 749 artículos completos (100% de Mi Primera Encarta) en JSON y HTML5 semántico limpio (`packs/00_encarta_clasico/articles/*.json`).
+- **Imágenes:** 6,719 fotos, diagramas y miniaturas convertidos a `.webp`.
+- **Videos:** 59 videos infantiles convertidos a `.webm` (VP8/Vorbis).
+- **Audio:** 175 narraciones y pistas de sonido convertidas a `.ogg` (Vorbis).
+- **Interactivos:** 1,011 archivos (.swf, .dcr, .cct, .iax) inventariados en `minigames/inventory.json`.
+- **Integridad:** 0 enlaces rotos (100% de referencias multimedia resueltas y verificadas).
+- **Catálogo FTS5:** Base de datos `catalog.db` en SQLite 3 con tablas `categories`, `articles`, `media` y virtual table `articles_fts` con tokenizer `unicode61`.
 
 ### Decisiones tomadas
 - Nombre del proyecto: **IntiEncarta**.
 - Arquitectura *clean-room* nativa en Linux.
 - Separación estricta entre motor y paquetes de contenido (`/packs/` + SQLite FTS5).
-- **Alcance de extracción (Fase 1):** solo `EE/KIDS/` + archivos de `CONTENT/` referenciados por `KIDSCD.INI`/`CATALOG.KDC`. **No** extraer `EE/ENCARTA/`.
-- **Sin `sudo mount -o loop`:** uso de `7z` rootless y llamadas a `ffmpeg` para que el pipeline sea 100% integrable en el asistente de instalación de la Fase 6.
-- Formatos destino estandarizados: SQLite FTS5 + JSON; WebP (fotos e ilustraciones); WebM (video); OGG (audio); SWF/IAX/DCR (minijuegos).
-
-### ISO identificada
-- `Microsoft Encarta Biblioteca Premium 2009 — Español` (`L09EXLRD1`), UDF, creada 2008-06-08.
-- Ruta local (solo lectura): `/home/zetawwl/Descargas/encarta/Encarta.iso` (2,239,125,504 bytes).
+- **Alcance de extracción:** estrictamente `EE/KIDS/` y recursos referenciados en `KIDSCD.INI`/`CATALOG.KDC`. No se extrajo `EE/ENCARTA/`.
+- **Sin `sudo mount -o loop`:** pipeline 100% en espacio de usuario (`7z`, `ffmpeg`, Python y C helper nativo).
+- Formatos destino estandarizados: SQLite FTS5 + JSON; WebP (imágenes); WebM (video); OGG (audio); SWF/IAX/DCR (minijuegos).
 
 ### Hitos técnicos completados
 1. **Descompresor C de contenedores `.AKC` (`scripts/decompress_akc.c`):**
-   - Compila con `gcc -m32 -O2` y carga `MSENCDAT.DLL` directamente en Linux 32-bit sin Wine.
-   - Descomprime los 749 bloques de `CONTKDC.AKC` (23.41 MB XML UTF-8 limpio) y los 7,270 bloques de `DATAKDC.AKC` (227.19 MB metadatos) en ~4 segundos.
+   - Mapeo de `MSENCDAT.DLL` en `0x45480000` con hooking de IAT para funciones de memoria y sincronización.
+   - Descompresión total de `CONTKDC.AKC` (23.41 MB XML) y `DATAKDC.AKC` (227.19 MB metadatos) en ~4 segundos.
 2. **Pipeline de Extracción y Conversión (`scripts/extract_and_convert.py`):**
-   - Soporta `--iso`, `--output-dir` (default `~/.local/share/inti-encarta/`), `--limit N` y `--workers W`.
-   - Limpieza semántica de XML hacia HTML5 semántico (`<section>`, `<h2>`, `<p>`, `<strong>`, `<em>`, `<ul>`, `<li>`, `<blockquote>`) y texto plano limpio para búsqueda.
-   - Conversión multimedia automatizada en paralelo (`multiprocessing`): imágenes y miniaturas a `.webp`, video Kids (`.wmv`) a `.webm`, audio (`.wma`) a `.ogg`.
-   - Extracción e inventario de minijuegos interactivos (`.swf`, `.dcr`, `.cct`, `.iax`) hacia `minigames/inventory.json` (1,011 interactivos catalogados).
-   - Generación de `manifest.json` y `categories.json` con la jerarquía completa de los 10 mundos temáticos y 61 subcategorías.
-   - Base de datos `catalog.db` en SQLite 3 con tablas `categories`, `articles`, `media` y tabla virtual `articles_fts` con tokenizer `unicode61`.
-3. **Prueba de Verificación Real (`--limit 10`):**
-   - Ejecutada en `./build/inti-encarta-test/`.
-   - Artículos clave verificados: "La respiración y los pulmones" (`1121538642`) y "Las flores y la polinización" (`1121538643`).
-   - 109 enlaces multimedia verificados: **0 rotos**, todos los archivos `.webp`, `.webm` y `.ogg` generados con tamaño no nulo.
-   - Búsquedas FTS5 validadas ("pulmones", "flores", "alveolos", "corazón", "polinización").
+   - Automatización completa: extracción ISO $\rightarrow$ descompresión AKC $\rightarrow$ desempaquetado EIT $\rightarrow$ conversión multimedia $\rightarrow$ inventario de interactivos $\rightarrow$ base de datos FTS5 $\rightarrow$ verificación de integridad.
+3. **Limpieza del espacio de trabajo:**
+   - Carpetas temporales `build/` y `temp_extract/` eliminadas tras la extracción exitosa a `~/.local/share/inti-encarta/`.
 
 ### Bloqueos activos
-- Ninguno en Fase 1/Fase 2. El pipeline está probado y listo para la extracción total.
+- Ninguno. Las Fases 1 y 2 están concluidas con éxito total.
 
-### Próximo paso inmediato
-- Ejecutar la extracción completa hacia `~/.local/share/inti-encarta/` (749 artículos y todos sus medios) tras autorización del usuario.
-- Decidir el stack definitivo para el MVP de la Fase 3 (Opción A: Godot 4 vs Opción B: Tauri / Rust + Frontend Web).
+### Próximo paso inmediato (Fase 3: MVP)
+1. Definir la decisión final de stack para el MVP:
+   - **Opción A — Godot Engine 4:** fidelidad en escenarios ilustrados 2D animados y transiciones.
+   - **Opción B — Tauri (Rust + Web/HTML5):** ligereza extrema, renderizado nativo de texto largo HTML5 y minijuegos en Canvas.
+2. Configurar la estructura del proyecto según la opción elegida.
+3. Conectar la interfaz con `~/.local/share/inti-encarta/catalog.db` para poblar la pantalla de inicio con los 10 mundos y el buscador FTS5.
 
 ### Archivos/estado del repo
 - Código fuente en Git: `scripts/decompress_akc.c` y `scripts/extract_and_convert.py`.
-- Ignorados en `.gitignore`: binarios compilados, `*.dll`, `*.akc`, `*.eit`, `*.kdc`, `build/`, `temp_extract/`.
-- Ningún archivo propietario extraído de la ISO se sube al repositorio Git.
+- Documentación y contexto: `PLAN.md`, `AGENTS.md`, `.gitignore`, `.opencode/skills/`.
+- Cero archivos propietarios de Microsoft o multimedia en Git.
