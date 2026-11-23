@@ -1,0 +1,11 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/schema/capability.json",
+  "identifier": "default",
+  "description": "Permisos base de IntiEncarta",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:asset:default",
+    "shell:default"
+  ]
+}

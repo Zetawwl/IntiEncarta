@@ -141,14 +141,76 @@
 ### Bloqueos activos
 - Ninguno. Las Fases 1 y 2 están concluidas con éxito total.
 
-### Próximo paso inmediato (Fase 3: MVP)
-1. Definir la decisión final de stack para el MVP:
-   - **Opción A — Godot Engine 4:** fidelidad en escenarios ilustrados 2D animados y transiciones.
-   - **Opción B — Tauri (Rust + Web/HTML5):** ligereza extrema, renderizado nativo de texto largo HTML5 y minijuegos en Canvas.
-2. Configurar la estructura del proyecto según la opción elegida.
-3. Conectar la interfaz con `~/.local/share/inti-encarta/catalog.db` para poblar la pantalla de inicio con los 10 mundos y el buscador FTS5.
+---
+
+## FASE 3: MVP TAURI V2 — 🚧 EN PROGRESO
+
+### Stack elegido (DECISIÓN FINAL, BLOQUEADA)
+- **Opción B — Tauri v2** con Backend en **Rust** + Frontend en **Vite/TypeScript/CSS moderno**.
+- **Dependencias del sistema (ya instaladas):** `rust 1.100.0`, `cargo 1.100.0`, `node v26.13.1`, `npm 12.2.3`, `webkit2gtk-4.1 2.54.3`.
+- **Características Tauri:** `protocol-asset` para servir multimedia local sin servidor HTTP externo.
+
+### Arquitectura de la aplicación
+
+```
+IntiEncarta/
+├── src-tauri/                     # Backend Rust
+│   ├── Cargo.toml                 # rusqlite (bundled), tauri 2, dirs, serde_json, anyhow
+│   ├── build.rs
+│   ├── tauri.conf.json            # Ventana 1280×800, assetProtocol scope /home/**
+│   ├── capabilities/default.json  # core:default, core:asset:default, shell:default
+│   ├── icons/                     # 32x32.png, 128x128.png, icon.ico, icon.icns
+│   └── src/
+│       ├── main.rs                # Punto de entrada binario
+│       ├── lib.rs                 # AppState (Mutex<Connection> + pack_dir), setup, invoke_handler
+│       ├── db.rs                  # Structs: World, Category, ArticleSummary, Article, MediaRef, SearchResult
+│       └── commands.rs            # 7 comandos Tauri: get_worlds, get_categories, get_articles_for_category,
+│                                  #   get_article, search_articles, get_recent_articles, resolve_media_path
+├── src/                           # Frontend TypeScript
+│   ├── main.ts                    # Punto de entrada: router init, NavBar, SearchBar, lightbox
+│   ├── api.ts                     # Wrappers tipados de invoke() + assetUrl() helper
+│   ├── router.ts                  # Hash router con historial atrás/adelante
+│   ├── style.css                  # Design system completo: 10 colores de mundos, tipografía, grids
+│   ├── components/
+│   │   ├── NavBar.ts              # Logo, botones atrás/adelante, contenedor de búsqueda
+│   │   └── SearchBar.ts           # Input con debounce 320ms → navega a #/search?q=...
+│   └── views/
+│       ├── HomeView.ts            # 10 world cards + artículos destacados (random)
+│       ├── WorldView.ts           # Cuadrícula de subcategorías
+│       ├── CategoryView.ts        # Lista de artículos con thumbnails y badges
+│       ├── ArticleView.ts         # Visor HTML5 + galería WebP + video WebM + audio OGG + lightbox
+│       └── SearchView.ts          # Resultados FTS5 con snippets <mark>resaltados</mark>
+├── index.html                     # Shell HTML mínima (monta #app, #navbar, #view, #lightbox)
+├── package.json                   # @tauri-apps/api ^2, @tauri-apps/cli ^2, vite ^6, typescript ^5
+├── vite.config.ts
+└── tsconfig.json
+```
+
+### Estado de la implementación
+- ✅ Todos los archivos Rust de backend (`main.rs`, `lib.rs`, `db.rs`, `commands.rs`, `build.rs`, `Cargo.toml`)
+- ✅ Configuración Tauri (`tauri.conf.json`, `capabilities/default.json`)
+- ✅ Iconos placeholder (`32x32.png`, `128x128.png`, `icon.ico`, `icon.icns`)
+- ✅ Frontend completo (`index.html`, `package.json`, `vite.config.ts`, `tsconfig.json`)
+- ✅ `src/main.ts`, `src/api.ts`, `src/router.ts`, `src/style.css`
+- ✅ Componentes: `NavBar.ts`, `SearchBar.ts`
+- ✅ Vistas: `HomeView.ts`, `WorldView.ts`, `CategoryView.ts`, `ArticleView.ts`, `SearchView.ts`
+
+### Siguiente paso para el usuario (ejecutar en terminal externa)
+```bash
+cd /home/zetawwl/Documentos/IntiEncarta
+
+# 1. Instalar Tauri CLI global (solo una vez)
+cargo install tauri-cli --version "^2"
+
+# 2. Instalar dependencias Node
+npm install
+
+# 3. Ejecutar en modo desarrollo (abre ventana nativa)
+npm run tauri dev
+```
 
 ### Archivos/estado del repo
-- Código fuente en Git: `scripts/decompress_akc.c` y `scripts/extract_and_convert.py`.
-- Documentación y contexto: `PLAN.md`, `AGENTS.md`, `.gitignore`, `.opencode/skills/`.
+- Backend Rust: `src-tauri/src/` (4 archivos), `src-tauri/Cargo.toml`, `src-tauri/build.rs`, `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json`
+- Frontend TS: `src/` (10 archivos), `index.html`, `package.json`, `vite.config.ts`, `tsconfig.json`
+- Scripts de extracción: `scripts/decompress_akc.c`, `scripts/extract_and_convert.py`
 - Cero archivos propietarios de Microsoft o multimedia en Git.

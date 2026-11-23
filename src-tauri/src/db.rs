@@ -1,0 +1,94 @@
+// src-tauri/src/db.rs — Tipos de datos y structs compartidos entre backend y frontend
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct World {
+    pub id: String,
+    pub name: String,
+    pub article_count: i64,
+    pub category_count: i64,
+    /// Emoji/icono temático asignado por ID de mundo
+    pub icon: String,
+    /// Color de acento HEX para la tarjeta de mundo
+    pub color: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Category {
+    pub id: String,
+    pub title: String,
+    pub world_id: String,
+    pub world_name: String,
+    pub article_count: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ArticleSummary {
+    pub id: String,
+    pub title: String,
+    pub category_id: String,
+    pub category_name: String,
+    pub world_id: String,
+    pub world_name: String,
+    pub preview: Option<String>,
+    pub word_count: Option<i64>,
+    pub has_images: bool,
+    pub has_video: bool,
+    pub has_audio: bool,
+    pub thumb_path: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct MediaRef {
+    pub id: String,
+    pub group: Option<String>,
+    pub ticon: Option<String>,
+    pub title: String,
+    pub caption: Option<String>,
+    pub credit: Option<String>,
+    pub file_path: Option<String>,
+    pub thumb_path: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Article {
+    pub id: String,
+    pub title: String,
+    pub category_id: String,
+    pub category_name: String,
+    pub world_id: String,
+    pub world_name: String,
+    pub preview: Option<String>,
+    pub word_count: Option<i64>,
+    pub html: String,
+    pub media_refs: Vec<MediaRef>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SearchResult {
+    pub id: String,
+    pub title: String,
+    pub category_name: String,
+    pub world_name: String,
+    pub snippet: String,
+    pub has_images: bool,
+    pub thumb_path: Option<String>,
+}
+
+/// Mapa de colores e iconos para los 10 mundos temáticos
+pub fn world_meta(id: &str) -> (&'static str, &'static str) {
+    match id {
+        "1121538714" => ("🌍", "#2e7d32"), // Paisajes y regiones — verde bosque
+        "1121538715" => ("🌿", "#388e3c"), // Los seres vivos — verde naturaleza
+        "1121538716" => ("🔬", "#1565c0"), // Ciencia y técnica — azul ciencia
+        "1121538717" => ("🔢", "#6a1b9a"), // Matemáticas — púrpura
+        "1121538718" => ("⚽", "#e65100"), // Deportes — naranja
+        "1121538719" => ("🏛️", "#bf360c"), // Historia — rojo terracota
+        "1121538720" => ("🏘️", "#0277bd"), // Nuestra sociedad — azul
+        "1121538721" => ("📖", "#4a148c"), // Lengua y literatura — violeta
+        "1121538722" => ("🎨", "#c62828"), // Las artes — rojo carmesí
+        "1121541368" => ("🎮", "#00838f"), // Juega y aprende — teal
+        _             => ("📚", "#546e7a"), // Fallback
+    }
+}
