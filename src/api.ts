@@ -84,6 +84,10 @@ export const api = {
     return invoke<ArticleSummary[]>("get_articles_for_category", { categoryId });
   },
 
+  getArticlesForWorld(worldId: string): Promise<ArticleSummary[]> {
+    return invoke<ArticleSummary[]>("get_articles_for_world", { worldId });
+  },
+
   getArticle(articleId: string): Promise<Article> {
     return invoke<Article>("get_article", { articleId });
   },
@@ -101,8 +105,19 @@ export const api = {
   },
 };
 
-/** Convierte ruta absoluta en URL para el protocolo asset:// de Tauri v2 */
-export function assetUrl(absolutePath: string): string {
-  // En Tauri v2: asset://localhost/<ruta-absoluta-codificada>
-  return `asset://localhost${absolutePath}`;
+/**
+ * Convierte cualquier ruta multimedia a URL del protocolo nativo inti://
+ * Ejemplo:
+ *   "media/images/0010224f.webp" -> "inti://localhost/media/images/0010224f.webp"
+ *   "/home/.../packs/00_encarta_clasico/media/images/0010224f.webp" -> "inti://localhost/media/images/0010224f.webp"
+ */
+export function assetUrl(path: string | null | undefined): string {
+  if (!path) return "";
+  if (path.startsWith("inti://")) return path;
+
+  const packMarker = "packs/00_encarta_clasico/";
+  const idx = path.indexOf(packMarker);
+  const cleanPath = idx !== -1 ? path.slice(idx + packMarker.length) : path.replace(/^\/+/, "");
+
+  return `inti://localhost/${cleanPath}`;
 }

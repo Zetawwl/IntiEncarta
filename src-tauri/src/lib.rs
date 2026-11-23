@@ -12,12 +12,94 @@ pub struct AppState {
     pub pack_dir: std::path::PathBuf,
 }
 
+/// Decodificador de percent-encoding sin dependencias externas
+fn percent_decode(s: &str) -> String {
+    let mut bytes = Vec::new();
+    let mut chars = s.as_bytes().iter().copied();
+    while let Some(b) = chars.next() {
+        if b == b'%' {
+            if let (Some(h1), Some(h2)) = (chars.next(), chars.next()) {
+                if let Ok(val) = u8::from_str_radix(std::str::from_utf8(&[h1, h2]).unwrap_or(""), 16) {
+                    bytes.push(val);
+                    continue;
+                }
+            }
+        }
+        bytes.push(b);
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     env_logger::init();
 
+    // Ruta canónica del pack de contenido para el custom protocol inti://
+    let protocol_pack_dir = dirs::data_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("/home/zetawwl/.local/share"))
+        .join("inti-encarta/packs/00_encarta_clasico");
+
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        // Protocolo nativo inti:// para servir recursos multimedia locales directamente a WebKit2GTK
+        .register_uri_scheme_protocol("inti", move |_app, request| {
+            let path_str = request.uri().path();
+            let decoded = percent_decode(path_str);
+            let clean = decoded.trim_start_matches('/');
+
+            // Extraer parte relativa si la ruta incluía el prefijo completo del pack
+            let relative = if let Some(pos) = clean.find("packs/00_encarta_clasico/") {
+                &clean[pos + "packs/00_encarta_clasico/".len()..]
+            } else {
+                clean
+            };
+
+            let file_path = protocol_pack_dir.join(relative);
+            let resolved_path = if file_path.exists() && file_path.is_file() {
+                file_path
+            } else {
+                let abs = std::path::PathBuf::from("/").join(clean);
+                if abs.exists() && abs.is_file() {
+                    abs
+                } else {
+                    file_path
+                }
+            };
+
+            match std::fs::read(&resolved_path) {
+                Ok(data) => {
+                    let mime = match resolved_path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+                        "webp" => "image/webp",
+                        "png" => "image/png",
+                        "jpg" | "jpeg" => "image/jpeg",
+                        "gif" => "image/gif",
+                        "svg" => "image/svg+xml",
+                        "ogg" | "oga" => "audio/ogg",
+                        "wav" => "audio/wav",
+                        "mp3" => "audio/mpeg",
+                        "webm" => "video/webm",
+                        "mp4" => "video/mp4",
+                        "json" => "application/json",
+                        _ => "application/octet-stream",
+                    };
+                    tauri::http::Response::builder()
+                        .header(tauri::http::header::CONTENT_TYPE, mime)
+                        .header(tauri::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                        .header("Cache-Control", "public, max-age=86400")
+                        .body(data)
+                        .unwrap()
+                }
+                Err(err) => {
+                    log::warn!("inti:// fallo al leer {:?}: {}", resolved_path, err);
+                    tauri::http::Response::builder()
+                        .status(tauri::http::StatusCode::NOT_FOUND)
+                        .header(tauri::http::header::CONTENT_TYPE, "text/plain")
+                        .header(tauri::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                        .body(format!("Archivo no encontrado: {:?}", resolved_path).into_bytes())
+                        .unwrap()
+                }
+            }
+        })
         .setup(|app| {
             // Ruta canónica de la base de datos y del pack de contenido
             let data_dir = dirs::data_dir()
@@ -50,10 +132,6 @@ pub fn run() {
                 pack_dir,
             });
 
-            // Registrar el protocolo asset para servir multimedia local
-            // Tauri v2 con feature "protocol-asset" maneja esto automáticamente
-            // desde tauri.conf.json > security > assetProtocol
-
             log::info!("IntiEncarta iniciado — Base de datos en {:?}", db_path);
             Ok(())
         })
@@ -61,6 +139,7 @@ pub fn run() {
             commands::get_worlds,
             commands::get_categories,
             commands::get_articles_for_category,
+            commands::get_articles_for_world,
             commands::get_article,
             commands::search_articles,
             commands::get_recent_articles,

@@ -36,14 +36,25 @@ class Router {
   private _parse(hash: string): Route {
     const h = hash.replace(/^#/, "") || "/";
     if (h === "/" || h === "") return { name: "home" };
-    const m_world = h.match(/^\/world\/([^/]+)$/);
-    if (m_world) return { name: "world", id: m_world[1] };
-    const m_cat = h.match(/^\/category\/([^/]+)(?:\?world=([^&]*))?$/);
-    if (m_cat) return { name: "category", id: m_cat[1], worldId: m_cat[2] ?? "" };
-    const m_art = h.match(/^\/article\/([^/]+)$/);
-    if (m_art) return { name: "article", id: m_art[1] };
+
+    const m_world = h.match(/^\/world\/([^/?#]+)$/);
+    if (m_world) return { name: "world", id: decodeURIComponent(m_world[1]) };
+
+    const m_cat = h.match(/^\/category\/([^/?#]+)(?:\?world=([^&#]*))?$/);
+    if (m_cat) {
+      return {
+        name: "category",
+        id: decodeURIComponent(m_cat[1]),
+        worldId: decodeURIComponent(m_cat[2] ?? "")
+      };
+    }
+
+    const m_art = h.match(/^\/article\/([^/?#]+)$/);
+    if (m_art) return { name: "article", id: decodeURIComponent(m_art[1]) };
+
     const m_search = h.match(/^\/search(?:\?q=(.*))?$/);
     if (m_search) return { name: "search", query: decodeURIComponent(m_search[1] ?? "") };
+
     return { name: "home" };
   }
 

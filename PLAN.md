@@ -194,6 +194,9 @@ IntiEncarta/
 - ✅ `src/main.ts`, `src/api.ts`, `src/router.ts`, `src/style.css`
 - ✅ Componentes: `NavBar.ts`, `SearchBar.ts`
 - ✅ Vistas: `HomeView.ts`, `WorldView.ts`, `CategoryView.ts`, `ArticleView.ts`, `SearchView.ts`
+- ✅ Custom protocol `inti://` implementado en Rust para servir imágenes WebP, audio OGG y video WebM directamente en WebKit2GTK Linux
+- ✅ Corrección de consultas SQL y enrutador hash: artículos de mundos y subcategorías accesibles sin fugas de query params
+- ✅ Rediseño visual clásico Mi Primera Encarta: barra verde brillante degradada con botones 3D cristal, buscador con flecha verde, fondo cálido amarillo/naranja y los 10 mundos en dos columnas de 5 tarjetas amarillas con borde verde
 - ✅ Compilación Rust y comprobación de tipos TypeScript verificadas con 0 errores (`cargo check` & `npx tsc`)
 
 ### Siguiente paso para el usuario (ejecutar en terminal externa)

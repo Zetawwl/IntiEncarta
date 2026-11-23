@@ -59,13 +59,21 @@ pub fn get_worlds(state: State<AppState>) -> Result<Vec<World>, String> {
                 });
             }
             Err(_) => {
-                // Mundo sin artículos (ej: "Juega y aprende") — incluir igual con cuenta 0
+                // Mundo sin artículos directos (ej: "Juega y aprende")
+                let cat_count: i64 = db
+                    .query_row(
+                        "SELECT COUNT(*) FROM categories WHERE world_id = ?1",
+                        params![world_id],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+
                 let (icon, color) = world_meta(world_id);
                 worlds.push(World {
                     id: world_id.to_string(),
                     name: world_name_fallback(world_id).to_string(),
                     article_count: 0,
-                    category_count: 0,
+                    category_count: cat_count,
                     icon: icon.to_string(),
                     color: color.to_string(),
                 });
@@ -96,6 +104,7 @@ fn world_name_fallback(id: &str) -> &'static str {
 #[tauri::command]
 pub fn get_categories(world_id: String, state: State<AppState>) -> Result<Vec<Category>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
+    let clean_id = world_id.trim().trim_matches('\'').trim_matches('"');
     let mut stmt = db
         .prepare(
             "SELECT id, title, world_id, world_name, article_count
@@ -106,7 +115,7 @@ pub fn get_categories(world_id: String, state: State<AppState>) -> Result<Vec<Ca
         .map_err(|e| e.to_string())?;
 
     let cats = stmt
-        .query_map(params![world_id], |row| {
+        .query_map(params![clean_id], |row| {
             Ok(Category {
                 id: row.get(0)?,
                 title: row.get(1)?,
@@ -122,7 +131,7 @@ pub fn get_categories(world_id: String, state: State<AppState>) -> Result<Vec<Ca
     Ok(cats)
 }
 
-/// Devuelve resúmenes de artículos para una subcategoría
+/// Devuelve resúmenes de artículos para una subcategoría o un mundo temático
 #[tauri::command]
 pub fn get_articles_for_category(
     category_id: String,
@@ -130,6 +139,7 @@ pub fn get_articles_for_category(
 ) -> Result<Vec<ArticleSummary>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let pack_dir = &state.pack_dir;
+    let clean_id = category_id.trim().trim_matches('\'').trim_matches('"');
 
     let mut stmt = db
         .prepare(
@@ -138,14 +148,14 @@ pub fn get_articles_for_category(
                     m.thumb_path
              FROM articles a
              LEFT JOIN media m ON m.article_id = a.id AND m.thumb_path IS NOT NULL
-             WHERE a.category_id = ?1
+             WHERE a.category_id = ?1 OR a.world_id = ?1
              GROUP BY a.id
              ORDER BY a.title",
         )
         .map_err(|e| e.to_string())?;
 
     let articles = stmt
-        .query_map(params![category_id], |row| {
+        .query_map(params![clean_id], |row| {
             let thumb_rel: Option<String> = row.get(11)?;
             Ok(ArticleSummary {
                 id: row.get(0)?,
@@ -171,43 +181,60 @@ pub fn get_articles_for_category(
     Ok(articles)
 }
 
-/// Carga el artículo completo en JSON + media_refs con rutas absolutas resueltas
+/// Devuelve todos los artículos de un mundo temático
+#[tauri::command]
+pub fn get_articles_for_world(
+    world_id: String,
+    state: State<AppState>,
+) -> Result<Vec<ArticleSummary>, String> {
+    get_articles_for_category(world_id, state)
+}
+
+/// Carga el artículo completo desde su JSON en disco
 #[tauri::command]
 pub fn get_article(article_id: String, state: State<AppState>) -> Result<Article, String> {
-    let pack_dir = state.pack_dir.clone();
-    let article_path = pack_dir.join("articles").join(format!("{}.json", article_id));
+    let pack_dir = &state.pack_dir;
+    let clean_id = article_id.trim().trim_matches('\'').trim_matches('"');
+    let article_file = pack_dir.join(format!("articles/{}.json", clean_id));
 
-    if !article_path.exists() {
-        return Err(format!("Artículo {} no encontrado en disco.", article_id));
+    if !article_file.exists() {
+        return Err(format!("Artículo no encontrado: {:?}", article_file));
     }
 
-    let content = std::fs::read_to_string(&article_path)
-        .map_err(|e| format!("Error leyendo artículo {}: {}", article_id, e))?;
-    let mut v: Value = serde_json::from_str(&content)
-        .map_err(|e| format!("Error parseando JSON de {}: {}", article_id, e))?;
+    let content = std::fs::read_to_string(&article_file)
+        .map_err(|e| format!("Error leyendo artículo: {}", e))?;
 
-    // Resolver rutas relativas de media a rutas absolutas en el sistema de archivos
-    if let Some(refs) = v.get_mut("media_refs").and_then(|r| r.as_array_mut()) {
-        for media in refs.iter_mut() {
-            for key in &["file_path", "thumb_path"] {
-                if let Some(rel) = media.get(*key).and_then(|p| p.as_str()) {
-                    let abs = pack_dir.join(rel);
-                    if abs.exists() {
-                        media[key] = Value::String(abs.to_string_lossy().to_string());
+    let v: Value = serde_json::from_str(&content)
+        .map_err(|e| format!("Error parseando JSON: {}", e))?;
+
+    let media_refs = v["media_refs"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .map(|m| {
+                    let file_rel = m["file_path"].as_str();
+                    let thumb_rel = m["thumb_path"].as_str();
+                    MediaRef {
+                        id: m["id"].as_str().unwrap_or("").to_string(),
+                        group: m["group"].as_str().map(|s| s.to_string()),
+                        ticon: m["ticon"].as_str().map(|s| s.to_string()),
+                        title: m["title"].as_str().unwrap_or("").to_string(),
+                        caption: m["caption"].as_str().map(|s| s.to_string()),
+                        credit: m["credit"].as_str().map(|s| s.to_string()),
+                        file_path: file_rel.map(|p| {
+                            pack_dir.join(p).to_string_lossy().to_string()
+                        }),
+                        thumb_path: thumb_rel.map(|p| {
+                            pack_dir.join(p).to_string_lossy().to_string()
+                        }),
                     }
-                }
-            }
-        }
-    }
-
-    // Deserializar al struct tipado
-    let media_refs: Vec<MediaRef> = v
-        .get("media_refs")
-        .and_then(|r| serde_json::from_value(r.clone()).ok())
+                })
+                .collect()
+        })
         .unwrap_or_default();
 
     Ok(Article {
-        id: v["id"].as_str().unwrap_or("").to_string(),
+        id: v["id"].as_str().unwrap_or(&clean_id).to_string(),
         title: v["title"].as_str().unwrap_or("").to_string(),
         category_id: v["category_id"].as_str().unwrap_or("").to_string(),
         category_name: v["category_name"].as_str().unwrap_or("").to_string(),
@@ -233,7 +260,6 @@ pub fn search_articles(
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let pack_dir = &state.pack_dir;
 
-    // Sanitizar la query para FTS5 (añadir * para búsqueda de prefijo)
     let fts_query = sanitize_fts_query(&query);
 
     let mut stmt = db.prepare(
@@ -277,14 +303,12 @@ pub fn search_articles(
 }
 
 fn sanitize_fts_query(q: &str) -> String {
-    // Escapar caracteres especiales de FTS5 y añadir búsqueda de prefijo
     let clean: String = q
         .chars()
         .filter(|c| c.is_alphanumeric() || c.is_whitespace() || *c == 'á' || *c == 'é'
             || *c == 'í' || *c == 'ó' || *c == 'ú' || *c == 'ñ' || *c == 'ü'
             || *c == 'Á' || *c == 'É' || *c == 'Í' || *c == 'Ó' || *c == 'Ú' || *c == 'Ñ')
         .collect();
-    // Cada palabra como prefijo para autocompletado
     let words: Vec<String> = clean
         .split_whitespace()
         .map(|w| format!("{}*", w))
@@ -292,7 +316,7 @@ fn sanitize_fts_query(q: &str) -> String {
     words.join(" ")
 }
 
-/// Resuelve una ruta relativa del paquete a ruta absoluta (para audio/video)
+/// Resuelve una ruta relativa del paquete a ruta absoluta
 #[tauri::command]
 pub fn resolve_media_path(relative_path: String, state: State<AppState>) -> Result<String, String> {
     let abs = state.pack_dir.join(&relative_path);
@@ -303,13 +327,12 @@ pub fn resolve_media_path(relative_path: String, state: State<AppState>) -> Resu
     }
 }
 
-/// Devuelve los últimos artículos visitados (almacenados en memoria de sesión)
+/// Devuelve artículos variados para la pantalla de inicio
 #[tauri::command]
 pub fn get_recent_articles(state: State<AppState>) -> Result<Vec<ArticleSummary>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let pack_dir = &state.pack_dir;
 
-    // Muestra artículos variados de diferentes mundos como "inicio"
     let mut stmt = db.prepare(
         "SELECT a.id, a.title, a.category_id, a.category_name, a.world_id, a.world_name,
                 a.preview, a.word_count, a.has_images, a.has_video, a.has_audio,
