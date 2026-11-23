@@ -1,0 +1,27 @@
+# Archivos propietarios de Microsoft (NO subir al repositorio)
+*.iso
+*.ISO
+*.dll
+*.DLL
+*.akc
+*.AKC
+*.eit
+*.EIT
+*.kdc
+*.KDC
+00_encarta_clasico/
+temp_extract/
+packs/00_*/
+
+# Entornos y compilados
+.venv/
+__pycache__/
+*.db
+*.sqlite
+*.o
+*.so
+*.bin
+build/
+target/
+node_modules/
+scripts/decompress_akc
