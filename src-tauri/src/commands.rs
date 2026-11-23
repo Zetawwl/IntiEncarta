@@ -4,7 +4,6 @@ use crate::db::*;
 use crate::AppState;
 use rusqlite::params;
 use serde_json::Value;
-use std::collections::HashMap;
 use tauri::State;
 
 /// Devuelve los 10 mundos temáticos con conteos agregados desde la BD

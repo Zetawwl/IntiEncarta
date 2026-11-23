@@ -158,7 +158,7 @@ IntiEncarta/
 │   ├── Cargo.toml                 # rusqlite (bundled), tauri 2, dirs, serde_json, anyhow
 │   ├── build.rs
 │   ├── tauri.conf.json            # Ventana 1280×800, assetProtocol scope /home/**
-│   ├── capabilities/default.json  # core:default, core:asset:default, shell:default
+│   ├── capabilities/default.json  # core:default, shell:default
 │   ├── icons/                     # 32x32.png, 128x128.png, icon.ico, icon.icns
 │   └── src/
 │       ├── main.rs                # Punto de entrada binario
@@ -194,6 +194,7 @@ IntiEncarta/
 - ✅ `src/main.ts`, `src/api.ts`, `src/router.ts`, `src/style.css`
 - ✅ Componentes: `NavBar.ts`, `SearchBar.ts`
 - ✅ Vistas: `HomeView.ts`, `WorldView.ts`, `CategoryView.ts`, `ArticleView.ts`, `SearchView.ts`
+- ✅ Compilación Rust y comprobación de tipos TypeScript verificadas con 0 errores (`cargo check` & `npx tsc`)
 
 ### Siguiente paso para el usuario (ejecutar en terminal externa)
 ```bash
