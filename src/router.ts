@@ -59,7 +59,10 @@ class Router {
   }
 
   navigate(hash: string) {
-    if (location.hash === hash) return;
+    if (location.hash === hash) {
+      this._dispatch(hash);
+      return;
+    }
     location.hash = hash;
   }
 

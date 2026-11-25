@@ -57,6 +57,8 @@ pub fn run() {
             let file_path = protocol_pack_dir.join(relative);
             let resolved_path = if file_path.exists() && file_path.is_file() {
                 file_path
+            } else if let Some(found) = commands::resolve_minigame_file(&protocol_pack_dir, relative) {
+                found
             } else {
                 let abs = std::path::PathBuf::from("/").join(clean);
                 if abs.exists() && abs.is_file() {
@@ -80,6 +82,9 @@ pub fn run() {
                         "webm" => "video/webm",
                         "mp4" => "video/mp4",
                         "json" => "application/json",
+                        "swf" => "application/x-shockwave-flash",
+                        "iax" | "xml" => "application/xml; charset=utf-8",
+                        "wasm" => "application/wasm",
                         _ => "application/octet-stream",
                     };
                     tauri::http::Response::builder()
@@ -144,6 +149,9 @@ pub fn run() {
             commands::search_articles,
             commands::get_recent_articles,
             commands::resolve_media_path,
+            commands::get_minigames,
+            commands::get_iax_content,
+            commands::get_minigame_bytes,
         ])
         .run(tauri::generate_context!())
         .expect("Error iniciando IntiEncarta");

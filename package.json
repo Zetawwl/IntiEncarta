@@ -3,12 +3,16 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "prepare": "node scripts/copy_ruffle.js",
+    "predev": "node scripts/copy_ruffle.js",
     "dev": "vite",
+    "prebuild": "node scripts/copy_ruffle.js",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri"
   },
   "dependencies": {
+    "@ruffle-rs/ruffle": "^0.8.0",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-shell": "^2"
   },

@@ -28,7 +28,9 @@
           "/home/**/*.png",
           "/home/**/*.webm",
           "/home/**/*.ogg",
-          "/home/**/*.json"
+          "/home/**/*.json",
+          "/home/**/*.swf",
+          "/home/**/*.iax"
         ]
       }
     }

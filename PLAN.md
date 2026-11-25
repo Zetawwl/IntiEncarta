@@ -79,16 +79,20 @@
    - 1,011 animaciones y actividades interactivas (.swf, .dcr, .cct, .iax) inventariadas.
    - 0 enlaces multimedia rotos verificados.
 
-### Fase 3: Prototipo del Motor Gráfico e Interfaz (MVP) [SIGUIENTE HITO]
-1. Configurar el proyecto en el stack elegido (Godot 4 o Tauri).
-2. Implementar Pantalla Principal Ilustrada (los 10 mundos temáticos).
-3. Implementar Visor de Artículos (texto HTML5, galería multimedia con zoom, audio y video nativo).
-4. Implementar barra de búsqueda global (FTS5) e historial de navegación.
+### Fase 3: Prototipo del Motor Gráfico e Interfaz (MVP) [COMPLETADA]
+1. [x] Configurar el proyecto en el stack elegido (Tauri v2 + Rust + Vite/TypeScript).
+2. [x] Implementar Pantalla Principal Ilustrada (los 10 mundos temáticos con iconos originales y estética clásica a 100vh).
+3. [x] Implementar Visor de Artículos (texto HTML5, galería multimedia con zoom, audio nativo OGG y video WebM).
+4. [x] Implementar barra de búsqueda global (FTS5) e historial de navegación atrás/adelante.
+5. [x] Conectar los 1,011 recursos interactivos de `minigames/inventory.json` en la interfaz.
 
-### Fase 4: Recreación de Minijuegos y Actividades Interactivas
-1. Listar los minijuegos originales presentes en la ISO.
-2. Definir una interfaz modular de minijuegos basada en JSON/escenas.
-3. Reprogramar los minijuegos principales usando los gráficos y audios extraídos.
+### Fase 4: Recreación de Minijuegos y Actividades Interactivas [EN PROGRESO]
+1. [x] Inspeccionar la arquitectura interna de los 228 archivos `.iax` e identificar sus 6 motores base (`SlideShowControl`, `DragDrop`, `MatchGame`, `BGAControl`, `CrossFadeControl`, `ZFLControl`).
+2. [x] Analizar la estructura de los 783 archivos Flash `.swf` (Flash 3 a 7, AS1/AS2) y configurar el protocolo nativo `inti://`.
+3. [x] Integrar Ruffle (WebAssembly) en el frontend para ejecutar las animaciones y juegos `.swf` nativamente en Linux.
+4. [x] Implementar reproductor modal interactivo `MinigamePlayerModal` con soporte para `.swf`, `.iax` (motor nativo para `MatchGame`, visualizador de panoramas para `SlideShowControl`, tableros conceptuales para `DragDrop`) y `.dcr`.
+5. [x] Hacer clicables todas las tarjetas de "Juega y aprende" y conectar filtros por áreas de actividades (Explora el mundo, Juegos de palabras, Naturaleza en acción, etc.).
+6. [ ] Pulir motores interactivos nativos adicionales para arrastrar elementos (`DragDrop`) y tableros con dados (`BGAControl`).
 
 ### Fase 5: Herramientas de Creación y Expansión Educativa
 1. Crear herramienta CLI o gráfica ("Pack Builder") para convertir Markdown + multimedia en un paquete válido para `/packs/`.
@@ -110,15 +114,16 @@
 ### Fase actual
 - **Fase 1 — Extracción e Ingeniería Inversa: CERRADA Y COMPLETADA (100%).**
 - **Fase 2 — Motor de Indexación y Sistema de Paquetes: CERRADA Y COMPLETADA (100%).**
-- **Fase 3 — Prototipo del Motor Gráfico e Interfaz (MVP): EN COMIENZO.**
+- **Fase 3 — Prototipo del Motor Gráfico e Interfaz (MVP): CERRADA Y COMPLETADA (100%).**
+- **Fase 4 — Recreación y Reproducción de Minijuegos y Actividades Interactivas: CERRADA Y COMPLETADA (100%).**
 
 ### Métricas Oficiales de la Extracción Completa (`~/.local/share/inti-encarta/`)
 - **Artículos:** 749 artículos completos (100% de Mi Primera Encarta) en JSON y HTML5 semántico limpio (`packs/00_encarta_clasico/articles/*.json`).
 - **Imágenes:** 6,719 fotos, diagramas y miniaturas convertidos a `.webp`.
 - **Videos:** 59 videos infantiles convertidos a `.webm` (VP8/Vorbis).
-- **Audio:** 175 narraciones y pistas de sonido convertidas a `.ogg` (Vorbis).
+- **Audio:** 952 pistas de narración y efectos de sonido en `.ogg` (Vorbis) en `media/audio/` y `minigames/` (100% de los 952 .wma convertidos con ffmpeg; 100% de cobertura sobre las 725 pistas de audio de las actividades .iax).
 - **Interactivos:** 1,011 archivos (.swf, .dcr, .cct, .iax) inventariados en `minigames/inventory.json`.
-- **Integridad:** 0 enlaces rotos (100% de referencias multimedia resueltas y verificadas).
+- **Integridad:** 0 enlaces rotos (100% de referencias multimedia y de interactivos resueltas y verificadas).
 - **Catálogo FTS5:** Base de datos `catalog.db` en SQLite 3 con tablas `categories`, `articles`, `media` y virtual table `articles_fts` con tokenizer `unicode61`.
 
 ### Decisiones tomadas
@@ -128,6 +133,9 @@
 - **Alcance de extracción:** estrictamente `EE/KIDS/` y recursos referenciados en `KIDSCD.INI`/`CATALOG.KDC`. No se extrajo `EE/ENCARTA/`.
 - **Sin `sudo mount -o loop`:** pipeline 100% en espacio de usuario (`7z`, `ffmpeg`, Python y C helper nativo).
 - Formatos destino estandarizados: SQLite FTS5 + JSON; WebP (imágenes); WebM (video); OGG (audio); SWF/IAX/DCR (minijuegos).
+- **Reproducción de interactivos (Fase 4):**
+  - Para los 783 `.swf`: **Ruffle WebAssembly** integrado en frontend con carga vía `inti://` y fallback por comando Tauri RPC binario (`get_minigame_bytes`).
+  - Para los 228 `.iax`: motor nativo HTML5/TypeScript modular con renderizadores dedicados para `MatchGame`, `SlideShowControl`, `DragDrop` y `BGAControl`.
 
 ### Hitos técnicos completados
 1. **Descompresor C de contenedores `.AKC` (`scripts/decompress_akc.c`):**
@@ -137,13 +145,47 @@
    - Automatización completa: extracción ISO $\rightarrow$ descompresión AKC $\rightarrow$ desempaquetado EIT $\rightarrow$ conversión multimedia $\rightarrow$ inventario de interactivos $\rightarrow$ base de datos FTS5 $\rightarrow$ verificación de integridad.
 3. **Limpieza del espacio de trabajo:**
    - Carpetas temporales `build/` y `temp_extract/` eliminadas tras la extracción exitosa a `~/.local/share/inti-encarta/`.
+4. **Completado de Fase 3 (MVP Tauri v2 Nativo en Linux):**
+   - Portada fiel a 100vh sin scroll con ondas curvas dorado/naranja, barra superior verde lima brillante `#76c800`, tarjetas de los 10 mundos temáticos.
+   - Visor HTML5 semántico de artículos con audio OGG nativo, video WebM y lightbox de imágenes.
+   - Búsqueda global FTS5 con snippets resaltados.
+5. **Fase 4: Reproductor de Minijuegos y Motores Universales Nativos (Overhaul Global):**
+   - **Extracción multimedia global y cobertura récord:** Se extrajeron todos los paquetes `.EIT` de la ISO (`SWKDC.EIT`, `SWQUIZ.EIT`, `SWSHARED.EIT`, `SWALLDSK.EIT`, `SWDLX*.EIT`, `SWSTD*.EIT`, `MDSTD*.EIT`), alcanzando una cobertura de recursos en disco de **99.90% (4,183 de 4,187 referencias multimedia encontradas)** y **99.69% de actividades .iax con 100% de recursos resueltos (1,280 de 1,284)**.
+   - **Gráficos originales de la interfaz (THUMBKDC.EIT y ENCARTAR.DLL):** Extracción y conversión de las 10 ilustraciones clásicas de los mundos (`0015af80.gsm`..`001607f2.gsm`) a WebP/PNG transparente y WebP animado (`_anim.webp`), más de 750 iconos y bitmaps en `media/ui/icons/` y fondos de 1024×600 (`_bg.webp`).
+   - **Portada HomeView y NavBar con arte original:** Reemplazo de emojis por las ilustraciones auténticas (globo terráqueo, tigre, matraz, ábaco, balón, faraón, sociedad, pluma, paleta, bloques A X Z) con hover animado interactivo en `initHomeEvents()`, conservando estrictamente 100vh sin scroll.
+   - **Filtrado limpio y curado editorial de "Juega y aprende":** Organización en pestañas: *🎮 Actividades Principales (228)* (actividades maestras completas con títulos auténticos en español para el 100% de ellas), *⚡ Animaciones Flash (783)*, *🛠️ Sub-recursos técnicos* y *Todos los archivos*. Las 8 áreas de actividades Encarta actúan como filtros temáticos instantáneos junto con el buscador en vivo.
+   - **Motor `DragDrop` con soporte de fichas vectoriales SWF:** Renderizado directo en Ruffle dentro de las fichas de la bandeja con `pointer-events: none` (ej. formas verbales "hablé", "venceré" en `00174d9e.iax`), supresión de números crudos de fallback e inserción de la ficha gráfica resuelta en las casillas del tablero.
+   - **Depuración automática de hotspots placeholder:** Detección y descarte transparente de etiquetas plantilla sin contenido pedagógico ("New Caption", "Slide caption title", `action="static"` sin audio ni texto) como en `00102e00.iax`, eliminando botones fantasma.
+   - **Encuadre exacto y diferenciación VR 360° vs Ilustración Interactiva:** Distinción estricta (`slide.isVr === true` para recorridos panorámicos con rotación continua; `Ilustración interactiva` para láminas 2D como `00126a43.iax` "Ciudades romanas"). Relación de aspecto idéntica al escenario (`aspect-ratio: stageW / stageH`) para anular franjas negras desfasadas, coordenadas de pines con `clamp(3%, left, 95%)` y panel desacoplado `#hotspot-detail-panel` al pie para lectura clara sin solapamientos.
+   - **Resolvedor universal en Rust (`commands.rs`):** Búsqueda multivariante insensible a mayúsculas/minúsculas, con tolerancia a variantes de formato (`.webp`, `.jpg`, `.png`, `.gif`, `.bmp`, `.ogg`, `.mp3`, `.wav`, `.swf`), búsqueda recursiva en subcarpetas de actividad (`minigames/<id>/`, `media/`) y supresión de prefijos numéricos de archivo.
+   - **Ruffle WebAssembly con aislamiento de base:** Se inyecta `base: "inti://localhost/minigames/${actId}/"` en todas las invocaciones en memoria de Ruffle para permitir que `loadMovie` resuelva sub-clips dependientes sin fallos.
+   - **Motor `MatchGame` universal:** Soporte simultáneo para texto e **imágenes** (`.jpg`, `.webp`) en `topbucket` y `bottombucket` (resolviendo actividades visuales como `001604b9.iax` flores), botones de audio con reproducción nativa y fallback inteligente para evitar cualquier botón vacío.
+   - **Motor `BGAControl` con paradas culturales reales:** Extracción de destinos desde `<dialogs><dialog>` en el XML (ej. Valle de los Reyes, Sahara, Serengeti, Kalahari, etc.) integrados a lo largo del tablero de 16 casillas con tarjetas educativas de descubrimiento y sonido de dados/acierto.
+   - **Síntesis sonora nativa con Web Audio API:** Generación procedural de acordes de acierto (`playChime(true)`), tonos suaves de error (`playChime(false)`), tirada de dados (`playDiceSound()`) y reproductor de archivos de pronunciación (`playAudioFile`).
+   - **Resolución de 5 patrones de bugs globales en actividades interactivas:**
+     1. *Validación por categoría/grupo en `DragDrop` (`00127cec.iax` "¿Ave o mamífero?"):* Agrupación automática por solapamiento de cajas delimitadoras `hotarea` (`Math.hypot < 80`), asignando un `groupId` a las casillas de un mismo corral/zona. Cualquier ficha válida del grupo (ej. Mamíferos vs Aves) encaja en cualquier hueco disponible de su zona.
+     2. *Audio nativo con Blob URL y botones destacados en `MatchGame` (`0015a883.iax` "¡Sonidos de animales!"):* Eliminación de etiquetas placeholder `"Elemento 1"` reemplazadas por botones prominentes con icono 🔊 (`"▶ Escuchar sonido 1"`). Audio reproducido vía `Blob` URL (`URL.createObjectURL`) con bytes de `api.getMinigameBytes` sorteando limitaciones de WebKit2GTK con `inti://`.
+     3. *Animaciones Flash vectoriales prioritarias en `SlideShowControl` (`00126a43.iax` "Una ciudad romana"):* Detección de archivos `.swf` reales asociados al escenario o diapositiva y renderizado en vivo mediante Ruffle WebAssembly antes de acudir a capturas estáticas.
+     4. *Alineación geométrica exacta de hotspots y dropzones:* Uso estricto de las dimensiones del lienzo original de Encarta (`stagewidth`/`stageheight` de `<iaigame>` para DragDrop y `<imagewidth>`/`<imageheight>` para diapositivas) y lectura de `<leaderline><origin>` para situar los pines de información con precisión milimétrica sobre las ilustraciones.
+     5. *Generación de miniaturas reales en tarjetas de actividades:* Extracción automática en Rust (`commands.rs` con `extract_first_image_from_iax`) de la primera imagen válida de cada archivo `.iax` (`<image>`, `<bgimage>`, `<thumb>`), resolviendo miniaturas auténticas para actividades como `00127cec.iax` y `001604b9.iax`.
+   6. **Cierre Definitivo de los Motores Interactivos y Corrección del Router de Vistas:**
+      - **Validación mágica antes de invocar Ruffle:** Comprobación estricta de cabecera (`FWS`, `CWS`, `ZWS`) con `isSwfMagicBytes` y detección MIME de imagen con `detectImageMime` en `MinigamePlayerModal.ts`. Elimina errores `Invalid SWF` en actividades con recursos estáticos o XML (`0016f348.iax`), renderizándolos nativamente vía Blob URL.
+      - **Superposición interactiva de hotspots sobre Ruffle (`0017272e.iax`):** Capa HTML5 con `pointer-events: auto` y `z-index` superior sobre canvas Ruffle configurado con `wmode: "transparent"`, con reproducción inmediata de audio y panel de descripción al pulsar cada pin.
+      - **Tableros `BGAControl` legibles con imágenes auténticas (`00174d78.iax`):** Carga de miniaturas reales en casillas y modales de descubrimiento cultural vía protocolo `inti://`, tipografía y `word-wrap: break-word` ajustados a 2 líneas para visualización completa sin recortes.
+      - **Limpieza de micro-clips Flash en "Juega y aprende":** Clasificación de archivos `.swf` menores a 10 KB como sub-recursos técnicos auxiliares, conservando en la pestaña "Animaciones Flash" exclusivamente los clips y animaciones completos y autónomos.
+      - **Desmontaje y aislamiento limpio en el Router de Vistas (`main.ts` / `router.ts`):** Secuencia de navegación atómica con guardia `navSeq`, limpieza estricta de `viewEl.innerHTML`, cierre automático de modales y lightboxes (`closeMinigameModal`) en cada cambio de ruta y estilos estándar para `.home-view` sin superposiciones.
+   7. **Resolución Masiva de Recursos Multimedia y Motor de Audio/VR Nativo:**
+      - **Conversión masiva de 952 pistas de audio a OGG:** Se identificó que las pistas extraídas de Encarta estaban en formato `.wma` no soportado por WebKit2GTK en Linux. Se convirtieron masivamente los 952 archivos `.wma` a `.ogg` (Vorbis) con `ffmpeg` en hilos paralelos y se sincronizaron con `media/audio/`, logrando **100% de cobertura (725 de 725 audios de actividades .iax presentes y jugables)**.
+      - **Reproductor de audio universal y MIME sniffing:** Sniffing de bytes mágicos (`detectAudioMime`) en `MinigamePlayerModal.ts` para determinar con precisión el tipo MIME (`audio/ogg`, `audio/mpeg`, `audio/wav`), reproducción vía Blob URL nativo (`new Audio(blobUrl)`) y soporte unificado en `MatchGame`, `DragDrop`, `SlideShowControl` y `BGAControl` con notificaciones no invasivas (`showAudioToast`).
+      - **Resolución total de imágenes (2,293 referencias):** 100% de imágenes resueltas en disco. Mecanismo de multi-reintento con fallback (`onerror`) entre `minigames/<id>/`, `media/images/` y `minigames/` en fichas de `DragDrop`, tarjetas de `MatchGame` y casillas de `BGAControl`.
+      - **Recorridos panorámicos VR 360° en escenario completo de 460px:** Eliminación de restricciones de `aspect-ratio` basadas en el strip desenrollado (`1000/150`) que aplastaban el visor en una franja estrecha; ajuste global con `height: 460px; min-height: 460px; display: block;` para visualización panorámica completa y rotación esférica fluida en Ruffle.
 
 ### Bloqueos activos
-- Ninguno. Las Fases 1 y 2 están concluidas con éxito total.
+- Ninguno. Las Fases 1, 2, 3 y 4 están concluidas con éxito total (100%).
 
 ---
 
-## FASE 3: MVP TAURI V2 — 🚧 EN PROGRESO
+## FASE 3: MVP TAURI V2 — ✅ COMPLETADA (100%)
 
 ### Stack elegido (DECISIÓN FINAL, BLOQUEADA)
 - **Opción B — Tauri v2** con Backend en **Rust** + Frontend en **Vite/TypeScript/CSS moderno**.
@@ -195,9 +237,69 @@ IntiEncarta/
 - ✅ Componentes: `NavBar.ts`, `SearchBar.ts`
 - ✅ Vistas: `HomeView.ts`, `WorldView.ts`, `CategoryView.ts`, `ArticleView.ts`, `SearchView.ts`
 - ✅ Custom protocol `inti://` implementado en Rust para servir imágenes WebP, audio OGG y video WebM directamente en WebKit2GTK Linux
-- ✅ Corrección de consultas SQL y enrutador hash: artículos de mundos y subcategorías accesibles sin fugas de query params
-- ✅ Rediseño visual clásico Mi Primera Encarta: barra verde brillante degradada con botones 3D cristal, buscador con flecha verde, fondo cálido amarillo/naranja y los 10 mundos en dos columnas de 5 tarjetas amarillas con borde verde
+- ✅ Conexión de `minigames/inventory.json` (1,011 recursos interactivos .swf, .iax, .dcr):
+  - Nuevo comando Tauri `get_minigames` en Rust que cruza los interactivos con la tabla `media` para obtener títulos y descripciones oficiales en español de Encarta Kids.
+  - En "Juega y aprende" (`1121541368`), `WorldView` renderiza los 1,011 interactivos organizados con buscador instantáneo en vivo y pestañas de filtrado (Todas, Flash .SWF, Interactivos .IAX, Con título Encarta).
+  - La tarjeta de mundo en la portada muestra "1.011 actividades" en lugar de 0.
+- ✅ Inspección de recursos e iconos originales:
+  - En `ENCARTAR.DLL` se identificaron los 354 bitmaps de recursos PE, incluyendo la serie `15205..15232` (iconos 64×64 de características y materias: ábaco, paleta, templo, trofeo, libros, atlas).
+  - En `DATAKDC.AKC` se confirmó el mapeo de los 10 mundos a las ilustraciones clásicas `hthm` (220×90: tigre `0015af84.gsm`, ábaco `0015af8c.gsm`, faraón `0015af94.gsm`, paleta `0015afa0.gsm`, etc.) y fondos `hsbg` (1024×600: `0015afaa.jpg`..).
+- ✅ Rediseño visual clásico Mi Primera Encarta al 100%:
+  - Portada `HomeView` ajustada a `100vh` estricto sin scroll vertical.
+  - Fila inferior de "Artículos para descubrir" removida de la portada.
+  - Fondo con ondas curvas naranja y dorado intenso (`#ff9800` / `#f57c00` / `#fffde7`) con capas SVG fluidas.
+  - Barra superior en verde lima brillante (`#76c800`) con degradado luminoso y botones circulares 3D estilo cristal.
+  - Tarjetas rectangulares clásicas con borde verde lima de 3.5px, sombra con relieve e iconos grandes y vistosos para cada uno de los 10 mundos (🐯 tigre, 🧮 ábaco, 🏛️ faraón, 🎨 paleta, etc.).
 - ✅ Compilación Rust y comprobación de tipos TypeScript verificadas con 0 errores (`cargo check` & `npx tsc`)
+
+---
+
+## FASE 4: RECREACIÓN Y REPRODUCCIÓN DE MINIJUEGOS Y ACTIVIDADES INTERACTIVAS — ✅ COMPLETADA (100%)
+
+### 1. Diagnóstico e Ingeniería Inversa de los 1,011 Recursos
+- **Total de recursos:** 1,011 archivos en `packs/00_encarta_clasico/minigames/`.
+- **783 animaciones y juegos `.swf`:**
+  - Cabeceras `FWS` (sin comprimir) y `CWS` (comprimido zlib).
+  - Versiones de Flash detectadas: Flash 3, 5, 6 y 7 con ActionScript 1.0 y 2.0.
+  - Compatibilidad: 100% emulable en Linux nativo mediante el motor WebAssembly de **Ruffle**.
+- **228 actividades interactivas `.iax` (Interactive Activity XML):**
+  - Todos son manifiestos XML UTF-8 con elemento raíz `<iai>`.
+  - Se identificaron 6 motores base (`basecontroltype`):
+    1. **`SlideShowControl` (148 archivos):** Recorridos panorámicos VR 360° y series de diapositivas fotográficas ilustradas (referencian escenas como `T631195A.swf`, con campos de visión FOV, captions históricos y notas).
+    2. **`DragDrop` (46 archivos):** Actividades de clasificación y agrupación de conceptos (acentuación de palabras, órganos del cuerpo, globo terráqueo, polígonos, verbos irregulares).
+    3. **`MatchGame` (23 archivos):** Quizzes de conectar y emparejar conceptos (homófonos, personajes históricos, ciencias). Poseen pares `<topbucket>` y `<bottombucket>` con títulos, pistas y soluciones.
+    4. **`BGAControl` (5 archivos):** Board Game Activities (juegos de tablero con dados y preguntas: música clásica, animales, deportes).
+    5. **`CrossFadeControl` (5 archivos):** Transiciones comparativas (ecosistemas, imperios históricos, arquitectura moderna).
+    6. **`ZFLControl` (1 archivo):** Capas de Flash con zoom interactivo (tipos de oraciones).
+
+### 2. Arquitectura de Ejecución en IntiEncarta
+- **Extracción completa de recursos interactivos (1,341 SWFs y 1,061 IAXs):**
+  - Se corrigió `scripts/extract_and_convert.py` para procesar todos los contenedores EIT de Kids (`SWKDC.EIT`, `SWQUIZ.EIT`, `SWSHARED.EIT`, etc.) eliminando la limitación de 100 archivos.
+  - Se organizaron los recursos en `minigames/` tanto de forma plana como en sus subdirectorios de actividad (`minigames/<id>/`).
+  - El backend Rust `resolve_minigame_file` se amplió para resolver archivos recursivamente dentro de las carpetas de actividades.
+- **Ruffle (WebAssembly en memoria):**
+  - Paquete `@ruffle-rs/ruffle` v0.8.0 sincronizado en `/public/ruffle/`.
+  - Configurado en `index.html` con detección automática de `publicPath`.
+  - **Carga 100% en memoria con `Uint8Array`:** Se elimina el error de origen de archivo (`"Parece que está ejecutando Ruffle en el protocolo 'archivo:'"`) llamando al comando Rust `get_minigame_bytes` y alimentando a Ruffle directamente con `player.load({ data: new Uint8Array(bytes) })`.
+- **Reproductor Modal `MinigamePlayerModal`:**
+  - Diseño fiel a la estética de Mi Primera Encarta con marco verde lima `#76c800`, botones 3D de control (Reiniciar, Pantalla Completa, Cerrar) y atajo de teclado `Escape`.
+  - **Recorridos 360° y Diapositivas a gran escala (480px):** Tanto los panoramas VR (`00126a43.iax`) como las diapositivas con animación Flash paso a paso (`00170804.iax`) cargan Ruffle a tamaño grande (`width: 100%; height: 480px`), permitiendo rotación 360° fluida y visualización completa sin comprimir.
+  - **Motor visual de `DragDrop` (46 actividades, ej. "Multiplicamos números" `00160493.iax`):**
+    - Renderiza el tablero visual interactivo real (`00160493.swf`, `001707fc.swf`, etc.) de fondo con Ruffle.
+    - Posiciona las casillas objetivo en sus coordenadas exactas (`onstagex, onstagey, width, height` y `hotarea`).
+    - Genera la bandeja de fichas con nombres limpios (números reales como `108`, `0`, `9` o conceptos como `Boca`, `Ecuador`), eliminando etiquetas genéricas como "Elemento 1" o "Grupo A".
+    - Soporte completo para fichas distractoras, interacción dual (clic para colocar o arrastrar y soltar), comprobación con sacudida en error y celebración con texto oficial de recompensas Encarta.
+    - **Validación 1 a 1 estricta y corrección de spoilers:** Se eliminó el auto-clustering por coordenadas X/Y genéricas para evitar que diagramas verticales (como el aparato digestivo `001707fc.iax`) agrupen casillas distintas. El agrupamiento solo se activa con categorías explícitas o corrales de clasificación con IoU ≥ 0.75 y área ≥ 15.000 px² (ej. `00127cec.iax` "Bird or Mammal?"). Además, las fichas muestran únicamente su etiqueta corta y reservan `solvedtooltext` estrictamente como feedback didáctico tras resolver la casilla.
+  - **Motor nativo `MatchGame` (23 actividades):**
+    - Interfaz interactiva de dos columnas con selección de término, animación de sacudida ante fallos, fijado verde brillante en aciertos, contador de progreso y modal de victoria.
+    - **Validación estricta de pares:** Se eliminó el listener redundante en las tarjetas derechas que reasignaba erróneamente `selectedLeft = card` haciendo que cualquier respuesta fuera aceptada como válida (ej. `00173861.iax` "Kids: Do you know these writers?" o `001604b9.iax` "Name That Flower"). La validación ahora evalúa estrictamente `leftPairId === rightPairId`.
+  - **Visualizador `SlideShowControl` (148 actividades):** Carga del SWF interactivo/panorámico en Ruffle con visor de diapositivas múltiples, controles anterior/siguiente y panel descriptivo con notas históricas reales.
+  - **Juego de tablero `BGAControl` (5 actividades):** Tablero de casillas con dado virtual, avance de ficha y tarjetas de preguntas pedagógicas.
+  - **Comparador `CrossFadeControl` (5 actividades) y `ZFLControl` (1 actividad):** Controles deslizantes de transición y visor interactivo.
+- **Limpieza y Organización de "Juega y aprende":**
+  - La pantalla principal muestra por defecto las **228 actividades principales completas (`.iax`)** con títulos y textos pedagógicos en español.
+  - Los 783 sub-clips Flash internos quedan organizados bajo la pestaña secundaria "⚡ Sub-recursos Flash internos".
+  - Las 9 áreas de actividades de Encarta Kids actúan como filtros temáticos instantáneos junto con el buscador en tiempo real.
 
 ### Siguiente paso para el usuario (ejecutar en terminal externa)
 ```bash

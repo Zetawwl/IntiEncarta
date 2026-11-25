@@ -68,11 +68,17 @@ pub fn get_worlds(state: State<AppState>) -> Result<Vec<World>, String> {
                     )
                     .unwrap_or(0);
 
+                let art_count = if *world_id == "1121541368" {
+                    count_minigames(&state.pack_dir)
+                } else {
+                    0
+                };
+
                 let (icon, color) = world_meta(world_id);
                 worlds.push(World {
                     id: world_id.to_string(),
                     name: world_name_fallback(world_id).to_string(),
-                    article_count: 0,
+                    article_count: art_count,
                     category_count: cat_count,
                     icon: icon.to_string(),
                     color: color.to_string(),
@@ -131,15 +137,31 @@ pub fn get_categories(world_id: String, state: State<AppState>) -> Result<Vec<Ca
     Ok(cats)
 }
 
+fn count_minigames(pack_dir: &std::path::Path) -> i64 {
+    let inv_path = pack_dir.join("minigames/inventory.json");
+    if let Ok(content) = std::fs::read_to_string(&inv_path) {
+        if let Ok(v) = serde_json::from_str::<Vec<Value>>(&content) {
+            return v.len() as i64;
+        }
+    }
+    1011
+}
+
 /// Devuelve resúmenes de artículos para una subcategoría o un mundo temático
 #[tauri::command]
 pub fn get_articles_for_category(
     category_id: String,
     state: State<AppState>,
 ) -> Result<Vec<ArticleSummary>, String> {
+    let clean_id = category_id.trim().trim_matches('\'').trim_matches('"');
+
+    // Si se consulta el mundo "Juega y aprende" (1121541368), servir directamente los minijuegos
+    if clean_id == "1121541368" {
+        return get_minigames_as_articles(&state);
+    }
+
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let pack_dir = &state.pack_dir;
-    let clean_id = category_id.trim().trim_matches('\'').trim_matches('"');
 
     let mut stmt = db
         .prepare(
@@ -154,7 +176,7 @@ pub fn get_articles_for_category(
         )
         .map_err(|e| e.to_string())?;
 
-    let articles = stmt
+    let articles: Vec<ArticleSummary> = stmt
         .query_map(params![clean_id], |row| {
             let thumb_rel: Option<String> = row.get(11)?;
             Ok(ArticleSummary {
@@ -178,6 +200,10 @@ pub fn get_articles_for_category(
         .filter_map(|r| r.ok())
         .collect();
 
+    if articles.is_empty() && clean_id == "1121541368" {
+        return get_minigames_as_articles(&state);
+    }
+
     Ok(articles)
 }
 
@@ -188,6 +214,164 @@ pub fn get_articles_for_world(
     state: State<AppState>,
 ) -> Result<Vec<ArticleSummary>, String> {
     get_articles_for_category(world_id, state)
+}
+
+/// Extrae la primera imagen válida (.jpg, .png, .webp, .bmp, .gif) referenciada en un manifiesto .iax
+pub fn extract_first_image_from_iax(pack_dir: &std::path::Path, filename: &str) -> Option<String> {
+    let path = resolve_minigame_file(pack_dir, filename)?;
+    let content = std::fs::read_to_string(&path).ok()?;
+    let act_id = filename.split('.').next().unwrap_or(filename);
+
+    for tag in &["<image>", "<bgimage>", "<thumb>", "<picture>"] {
+        let mut cur = &content[..];
+        while let Some(start) = cur.find(tag) {
+            let after = &cur[start + tag.len()..];
+            let close_tag = match *tag {
+                "<image>" => "</image>",
+                "<bgimage>" => "</bgimage>",
+                "<thumb>" => "</thumb>",
+                _ => "</picture>",
+            };
+            if let Some(end) = after.find(close_tag) {
+                let img_val = after[..end].trim();
+                let lower = img_val.to_lowercase();
+                if lower.ends_with(".jpg")
+                    || lower.ends_with(".jpeg")
+                    || lower.ends_with(".png")
+                    || lower.ends_with(".webp")
+                    || lower.ends_with(".bmp")
+                    || lower.ends_with(".gif")
+                {
+                    if let Some(resolved) = resolve_minigame_file(pack_dir, &format!("{}/{}", act_id, img_val))
+                        .or_else(|| resolve_minigame_file(pack_dir, img_val))
+                    {
+                        if let Ok(rel) = resolved.strip_prefix(pack_dir) {
+                            return Some(rel.to_string_lossy().to_string());
+                        }
+                    }
+                }
+            }
+            cur = after;
+        }
+    }
+    None
+}
+
+/// Devuelve las 1,011 actividades interactivas y minijuegos desde inventory.json
+#[tauri::command]
+pub fn get_minigames(state: State<AppState>) -> Result<Vec<MinigameItem>, String> {
+    let pack_dir = &state.pack_dir;
+    let inv_path = pack_dir.join("minigames/inventory.json");
+
+    if !inv_path.exists() {
+        return Ok(vec![]);
+    }
+
+    let content = std::fs::read_to_string(&inv_path)
+        .map_err(|e| format!("Error leyendo inventory.json: {}", e))?;
+
+    let items: Vec<Value> = serde_json::from_str(&content)
+        .map_err(|e| format!("Error parseando inventory.json: {}", e))?;
+
+    let mut media_info: std::collections::HashMap<String, (String, Option<String>, Option<String>)> =
+        std::collections::HashMap::new();
+
+    if let Ok(db) = state.db.lock() {
+        if let Ok(mut stmt) = db.prepare("SELECT file_path, title, caption, thumb_path FROM media WHERE file_path LIKE 'minigames/%'") {
+            if let Ok(rows) = stmt.query_map([], |row| {
+                let path: String = row.get(0)?;
+                let title: String = row.get(1)?;
+                let caption: Option<String> = row.get(2)?;
+                let thumb: Option<String> = row.get(3)?;
+                let filename = path.trim_start_matches("minigames/").to_string();
+                Ok((filename, (title, caption, thumb)))
+            }) {
+                for r in rows.flatten() {
+                    media_info.insert(r.0, r.1);
+                }
+            }
+        }
+    }
+
+    let minigames = items
+        .into_iter()
+        .map(|v| {
+            let filename = v["filename"].as_str().unwrap_or("").to_string();
+            let extension = v["extension"].as_str().unwrap_or("").to_string();
+            let size_bytes = v["size_bytes"].as_i64().unwrap_or(0);
+            let item_type = v["type"].as_str().unwrap_or("").to_string();
+            let source_package = v["source_package"].as_str().unwrap_or("").to_string();
+            let file_path = format!("minigames/{}", filename);
+
+            let (title, caption, thumb_path) = if let Some((t, c, th)) = media_info.get(&filename) {
+                let cap = c.as_ref().filter(|s| !s.trim().is_empty()).cloned();
+                (t.clone(), cap, th.clone())
+            } else {
+                let friendly_title = match extension.as_str() {
+                    ".swf" => format!("Animación interactiva Flash ({})", filename),
+                    ".iax" => format!("Actividad interactiva Encarta ({})", filename),
+                    ".dcr" | ".cct" => format!("Juego Shockwave ({})", filename),
+                    _ => format!("Recurso interactivo ({})", filename),
+                };
+                (friendly_title, None, None)
+            };
+
+            // Si no tiene thumb_path en la BD, verificar si existe en disco _thumb.webp o en su XML .iax
+            let final_thumb = thumb_path.or_else(|| {
+                let stem = filename.split('.').next().unwrap_or(&filename);
+                let check_rel = format!("media/images/{}_thumb.webp", stem);
+                if pack_dir.join(&check_rel).exists() {
+                    Some(check_rel)
+                } else if extension == ".iax" {
+                    extract_first_image_from_iax(pack_dir, &filename)
+                } else {
+                    None
+                }
+            });
+
+            MinigameItem {
+                filename,
+                title,
+                extension,
+                size_bytes,
+                item_type,
+                source_package,
+                file_path,
+                caption,
+                thumb_path: final_thumb,
+            }
+        })
+        .collect();
+
+    Ok(minigames)
+}
+
+fn get_minigames_as_articles(state: &State<AppState>) -> Result<Vec<ArticleSummary>, String> {
+    let minigames = get_minigames(state.clone())?;
+    let summaries = minigames
+        .into_iter()
+        .map(|m| ArticleSummary {
+            id: m.filename.clone(),
+            title: m.title.clone(),
+            category_id: "1121541368".to_string(),
+            category_name: "Juega y aprende".to_string(),
+            world_id: "1121541368".to_string(),
+            world_name: "Juega y aprende".to_string(),
+            preview: m.caption.or_else(|| {
+                Some(format!(
+                    "Actividad {} • Tamaño: {:.1} KB",
+                    m.extension.trim_start_matches('.').to_uppercase(),
+                    m.size_bytes as f64 / 1024.0
+                ))
+            }),
+            word_count: Some(m.size_bytes),
+            has_images: true,
+            has_video: false,
+            has_audio: false,
+            thumb_path: None,
+        })
+        .collect();
+    Ok(summaries)
 }
 
 /// Carga el artículo completo desde su JSON en disco
@@ -371,3 +555,238 @@ pub fn get_recent_articles(state: State<AppState>) -> Result<Vec<ArticleSummary>
 
     Ok(articles)
 }
+
+fn find_in_dir(
+    dir: &std::path::Path,
+    target_exact: &str,
+    target_lower: &str,
+    target_stem: &str,
+    ext_variants: &[&str],
+) -> Option<std::path::PathBuf> {
+    // 1. Chequeo directo exacto
+    let exact = dir.join(target_exact);
+    if exact.is_file() {
+        return Some(exact);
+    }
+
+    // 2. Variantes de extensión directas (ej. .ogg para .mp3 o .webp para .jpg)
+    for ext in ext_variants {
+        let variant = dir.join(format!("{}.{}", target_stem, ext));
+        if variant.is_file() {
+            return Some(variant);
+        }
+    }
+
+    // 3. Lectura insensible a mayúsculas y tolerante a extensiones compatibles
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let fname = entry.file_name().to_string_lossy().to_string();
+            let fname_lower = fname.to_lowercase();
+            let fname_clean = fname_lower.trim();
+
+            if fname_clean == target_lower || fname_clean == target_exact.to_lowercase() {
+                return Some(p);
+            }
+
+            // Coincidencia con variantes de extensión de forma insensible a mayúsculas
+            for ext in ext_variants {
+                if fname_clean == format!("{}.{}", target_stem, ext) {
+                    return Some(p);
+                }
+            }
+
+            // Chequeo por stem: asegurar que la extensión del archivo encontrado sea compatible
+            let stem = std::path::Path::new(&fname)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&fname)
+                .trim()
+                .to_lowercase();
+
+            let fext = std::path::Path::new(&fname)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .trim()
+                .to_lowercase();
+
+            if stem == target_stem && (ext_variants.is_empty() || ext_variants.contains(&fext.as_str())) {
+                return Some(p);
+            }
+
+            // Chequeo tolerante a prefijos numerados (ej. "4 Europe.swf" para "Europe.swf")
+            if (fname_clean.ends_with(target_lower) || fname_clean.ends_with(&format!(" {}", target_lower)))
+                && (ext_variants.is_empty() || ext_variants.contains(&fext.as_str()))
+            {
+                return Some(p);
+            }
+        }
+    }
+
+    None
+}
+
+/// Resuelve una ruta de archivo de minijuego o multimedia de forma universal,
+/// probando variantes de extensión (.webp, .png, .jpg, .ogg, .mp3) y subdirectorios de actividades.
+pub fn resolve_minigame_file(pack_dir: &std::path::Path, filename: &str) -> Option<std::path::PathBuf> {
+    let clean = filename
+        .trim()
+        .trim_start_matches("minigames/")
+        .trim_start_matches("media/images/")
+        .trim_start_matches("media/audio/")
+        .trim_start_matches("media/")
+        .trim_start_matches('/');
+
+    if clean.is_empty() {
+        return None;
+    }
+
+    // Si clean ya incluye un subdirectorio (ej. "00160493/108.swf"), separar activity_id y file
+    let (act_sub, base_name) = if let Some(idx) = clean.find('/') {
+        (Some(&clean[..idx]), &clean[idx + 1..])
+    } else {
+        (None, clean)
+    };
+
+    let base_lower = base_name.to_lowercase();
+    let base_stem = std::path::Path::new(base_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(base_name)
+        .trim()
+        .to_lowercase();
+
+    // Generar extensiones alternativas a probar
+    let current_ext = std::path::Path::new(base_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+
+    let mut ext_variants: Vec<&str> = Vec::new();
+    if !current_ext.is_empty() {
+        ext_variants.push(&current_ext);
+    }
+    match current_ext.as_str() {
+        "jpg" | "jpeg" => {
+            ext_variants.extend_from_slice(&["webp", "png", "gif", "bmp", "jpeg", "jpg"]);
+        }
+        "png" => {
+            ext_variants.extend_from_slice(&["webp", "jpg", "gif", "bmp", "jpeg", "png"]);
+        }
+        "webp" => {
+            ext_variants.extend_from_slice(&["png", "jpg", "gif", "bmp", "jpeg", "webp"]);
+        }
+        "gif" => {
+            ext_variants.extend_from_slice(&["webp", "png", "jpg", "bmp", "gif"]);
+        }
+        "bmp" => {
+            ext_variants.extend_from_slice(&["webp", "png", "jpg", "gif", "bmp"]);
+        }
+        "wav" | "wma" => {
+            ext_variants.extend_from_slice(&["ogg", "mp3", "wav"]);
+        }
+        "mp3" => {
+            ext_variants.extend_from_slice(&["ogg", "wav", "mp3"]);
+        }
+        "ogg" => {
+            ext_variants.extend_from_slice(&["mp3", "wav", "ogg"]);
+        }
+        "" => {
+            ext_variants.extend_from_slice(&["ogg", "mp3", "wav", "webp", "jpg", "png", "gif", "swf"]);
+        }
+        _ => {}
+    }
+    ext_variants.dedup();
+
+    let is_audio = matches!(current_ext.as_str(), "ogg" | "mp3" | "wav" | "wma");
+    let is_image = matches!(current_ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp");
+
+    let minigames_dir = pack_dir.join("minigames");
+
+    // Si es audio, buscar prioritariamente en media/audio/
+    if is_audio {
+        let media_audio = pack_dir.join("media/audio");
+        if media_audio.is_dir() {
+            if let Some(found) = find_in_dir(&media_audio, base_name, &base_lower, &base_stem, &ext_variants) {
+                return Some(found);
+            }
+        }
+    }
+
+    // Si es imagen, buscar prioritariamente en media/images/
+    if is_image {
+        let media_images = pack_dir.join("media/images");
+        if media_images.is_dir() {
+            if let Some(found) = find_in_dir(&media_images, base_name, &base_lower, &base_stem, &ext_variants) {
+                return Some(found);
+            }
+        }
+    }
+
+    // 1. Si se especificó actividad (ej. minigames/<act>/<file>), probar directo ahí
+    if let Some(act) = act_sub {
+        let act_dir = minigames_dir.join(act);
+        if act_dir.is_dir() {
+            if let Some(found) = find_in_dir(&act_dir, base_name, &base_lower, &base_stem, &ext_variants) {
+                return Some(found);
+            }
+        }
+    }
+
+    // 2. Probar directo en minigames/
+    if let Some(found) = find_in_dir(&minigames_dir, base_name, &base_lower, &base_stem, &ext_variants) {
+        return Some(found);
+    }
+
+    // 3. Probar en todas las subcarpetas de minigames/<activity_id>/
+    if let Ok(entries) = std::fs::read_dir(&minigames_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                if let Some(found) = find_in_dir(&p, base_name, &base_lower, &base_stem, &ext_variants) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+
+    // 4. Probar en media/images/, media/audio/ y media/
+    for sub in &["media/images", "media/audio", "media"] {
+        let mdir = pack_dir.join(sub);
+        if mdir.is_dir() {
+            if let Some(found) = find_in_dir(&mdir, base_name, &base_lower, &base_stem, &ext_variants) {
+                return Some(found);
+            }
+        }
+    }
+
+    // 5. Probar en root pack_dir
+    if let Some(found) = find_in_dir(pack_dir, base_name, &base_lower, &base_stem, &ext_variants) {
+        return Some(found);
+    }
+
+    None
+}
+
+/// Devuelve el contenido de texto (XML) de un archivo .iax del pack
+#[tauri::command]
+pub fn get_iax_content(filename: String, state: State<AppState>) -> Result<String, String> {
+    let path = resolve_minigame_file(&state.pack_dir, &filename)
+        .ok_or_else(|| format!("Archivo IAX no encontrado: {}", filename))?;
+    std::fs::read_to_string(&path).map_err(|e| format!("Error leyendo {}: {}", filename, e))
+}
+
+/// Devuelve los bytes binarios de un archivo de minijuego (.swf, etc.)
+#[tauri::command]
+pub fn get_minigame_bytes(filename: String, state: State<AppState>) -> Result<Vec<u8>, String> {
+    let path = resolve_minigame_file(&state.pack_dir, &filename)
+        .ok_or_else(|| format!("Archivo de minijuego no encontrado: {}", filename))?;
+    std::fs::read(&path).map_err(|e| format!("Error leyendo bytes de {}: {}", filename, e))
+}
+
+

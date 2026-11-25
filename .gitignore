@@ -27,6 +27,7 @@ node_modules/
 scripts/decompress_akc
 # Tauri / Rust / Node build artefactos
 dist/
+public/ruffle/
 src-tauri/target/
 src-tauri/gen/
 # Iconos binarios generados (el .c fuente es suficiente; los iconos se regeneran)

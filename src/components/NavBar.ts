@@ -24,7 +24,7 @@ export function renderNavBar(): string {
 
       <div class="navbar-right">
         <div class="encarta-header-badge">
-          <span class="badge-star">★</span>
+          <img src="inti://localhost/media/ui/icons/15205.webp" class="badge-globe-icon" alt="" onerror="this.onerror=null; this.src='inti://localhost/media/ui/icons/15205.png';" />
           <span class="badge-brand">Mi Primera Encarta</span>
           <span class="badge-star">★</span>
         </div>

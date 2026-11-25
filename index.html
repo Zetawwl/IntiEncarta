@@ -14,6 +14,17 @@
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&family=Lora:ital,wght@0,400;0,600;1,400&display=swap"
     />
+    <script>
+      window.RufflePlayer = window.RufflePlayer || {};
+      window.RufflePlayer.config = {
+        publicPath: "/ruffle/",
+        polyfills: true,
+        autoplay: "on",
+        unmuteOverlay: "visible",
+        letterbox: "on",
+      };
+    </script>
+    <script src="/ruffle/ruffle.js"></script>
   </head>
   <body>
     <div id="app">
@@ -21,6 +32,7 @@
       <main id="view"></main>
     </div>
     <div id="lightbox" class="lightbox-overlay hidden"></div>
+    <div id="minigame-modal" class="minigame-modal-overlay hidden"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

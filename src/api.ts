@@ -69,6 +69,18 @@ export interface SearchResult {
   thumb_path: string | null;
 }
 
+export interface MinigameItem {
+  filename: string;
+  title: string;
+  extension: string;
+  size_bytes: number;
+  item_type: string;
+  source_package: string;
+  file_path: string;
+  caption: string | null;
+  thumb_path: string | null;
+}
+
 // ── Funciones de API ────────────────────────────────────────────────────────
 
 export const api = {
@@ -102,6 +114,18 @@ export const api = {
 
   resolveMediaPath(relativePath: string): Promise<string> {
     return invoke<string>("resolve_media_path", { relativePath });
+  },
+
+  getMinigames(): Promise<MinigameItem[]> {
+    return invoke<MinigameItem[]>("get_minigames");
+  },
+
+  getIaxContent(filename: string): Promise<string> {
+    return invoke<string>("get_iax_content", { filename });
+  },
+
+  getMinigameBytes(filename: string): Promise<number[]> {
+    return invoke<number[]>("get_minigame_bytes", { filename });
   },
 };
 

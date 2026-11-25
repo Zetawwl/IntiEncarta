@@ -3,11 +3,12 @@ import "./style.css";
 import { router, type Route } from "./router";
 import { renderNavBar } from "./components/NavBar";
 import { renderSearchBar } from "./components/SearchBar";
-import { HomeView } from "./views/HomeView";
-import { WorldView } from "./views/WorldView";
+import { HomeView, initHomeEvents } from "./views/HomeView";
+import { WorldView, initWorldEvents } from "./views/WorldView";
 import { CategoryView } from "./views/CategoryView";
 import { ArticleView } from "./views/ArticleView";
 import { SearchView } from "./views/SearchView";
+import { closeMinigameModal } from "./components/MinigamePlayerModal";
 
 const navbar = document.getElementById("navbar")!;
 const viewEl = document.getElementById("view")!;
@@ -26,34 +27,70 @@ document.getElementById("logo-link")!.addEventListener("click", (e) => {
   router.navigate("#/");
 });
 
+let navSeq = 0;
+
 // Enrutador
 router.init(async (route: Route) => {
+  const currentSeq = ++navSeq;
+
+  // Cerrar cualquier modal o visor superpuesto antes de cambiar de ruta
+  closeMinigameModal();
+  const lightbox = document.getElementById("lightbox");
+  if (lightbox) {
+    lightbox.classList.add("hidden");
+    lightbox.innerHTML = "";
+  }
+
+  // Limpiar por completo el contenedor principal para evitar vistas superpuestas
   viewEl.innerHTML = '<div class="loading-spinner">⏳</div>';
+  viewEl.scrollTop = 0;
+  window.scrollTo(0, 0);
+
+  if (route.name === "home") {
+    document.body.classList.add("is-home-view");
+  } else {
+    document.body.classList.remove("is-home-view");
+  }
 
   try {
+    let html = "";
     switch (route.name) {
       case "home":
-        viewEl.innerHTML = await HomeView();
+        html = await HomeView();
+        if (currentSeq !== navSeq) return;
+        viewEl.innerHTML = html;
+        initHomeEvents();
         break;
       case "world":
-        viewEl.innerHTML = await WorldView(route.id);
+        html = await WorldView(route.id);
+        if (currentSeq !== navSeq) return;
+        viewEl.innerHTML = html;
+        initWorldEvents(route.id);
         break;
       case "category":
-        viewEl.innerHTML = await CategoryView(route.id);
+        html = await CategoryView(route.id);
+        if (currentSeq !== navSeq) return;
+        viewEl.innerHTML = html;
         break;
       case "article":
-        viewEl.innerHTML = await ArticleView(route.id);
+        html = await ArticleView(route.id);
+        if (currentSeq !== navSeq) return;
+        viewEl.innerHTML = html;
         attachArticleHandlers();
         break;
       case "search":
-        viewEl.innerHTML = await SearchView(route.query);
+        html = await SearchView(route.query);
+        if (currentSeq !== navSeq) return;
+        viewEl.innerHTML = html;
         break;
     }
-    // Scroll al tope en cada navegación
+    // Scroll al tope en cada navegación confirmada
     viewEl.scrollTop = 0;
     window.scrollTo(0, 0);
   } catch (err) {
-    viewEl.innerHTML = `<div class="error-view"><h2>Error cargando contenido</h2><pre>${err}</pre></div>`;
+    if (currentSeq === navSeq) {
+      viewEl.innerHTML = `<div class="error-view"><h2>Error cargando contenido</h2><pre>${err}</pre></div>`;
+    }
   }
 });
 

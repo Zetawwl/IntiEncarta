@@ -160,8 +160,12 @@ def unpack_eit_containers(raw_dir: Path, build_dir: Path) -> dict:
             asset_map[f.name.lower()] = f
             asset_map[f.stem.lower() + ".wmv"] = f
 
-    # 2. Desempaquetar EIT si no están desempaquetados
+    # 2. Desempaquetar EIT si no están desempaquetados (tanto en EE/KIDS/CONTENT como en EE/KIDS)
     eit_files = list(eit_dir.glob("*.EIT"))
+    kids_root_eits = list((raw_dir / "EE/KIDS").glob("*.EIT"))
+    for e in kids_root_eits:
+        if e not in eit_files:
+            eit_files.append(e)
     log(f"Procesando {len(eit_files)} paquetes multimedia .EIT...", "INFO")
     
     for eit in eit_files:
@@ -598,18 +602,16 @@ def process_multimedia_and_minigames(
 
 
 def inventory_and_copy_all_minigames(asset_map: dict, output_pack_dir: Path):
-    """Genera un inventario completo de minijuegos y copia los interactivos principales."""
+    """Genera un inventario completo de minijuegos y copia todos los interactivos y animaciones SWF."""
     minigames_out = output_pack_dir / "minigames"
     minigames_out.mkdir(parents=True, exist_ok=True)
     
     inventory = []
     log("Inventariando minijuegos y recursos interactivos (.swf, .dcr, .cct, .iax)...", "INFO")
     
-    count = 0
     for fname, path in asset_map.items():
         ext = path.suffix.lower()
         if ext in ['.swf', '.dcr', '.cct', '.iax']:
-            count += 1
             entry = {
                 'filename': path.name,
                 'extension': ext,
@@ -624,11 +626,19 @@ def inventory_and_copy_all_minigames(asset_map: dict, output_pack_dir: Path):
             }
             inventory.append(entry)
             
-            # Copiar archivos clave o actividades no masivas
-            if ext in ['.dcr', '.cct', '.iax'] or count <= 100:
-                dst = minigames_out / path.name
-                if not dst.exists():
-                    shutil.copy2(path, dst)
+            # 1. Copiar a carpeta de actividad si corresponde (ej. IAF/e/00160493)
+            parent_name = path.parent.name
+            if len(parent_name) == 8 and all(c in "0123456789abcdefABCDEF" for c in parent_name):
+                act_dir = minigames_out / parent_name.lower()
+                act_dir.mkdir(parents=True, exist_ok=True)
+                dst_act = act_dir / path.name
+                if not dst_act.exists():
+                    shutil.copy2(path, dst_act)
+
+            # 2. Copiar versión plana a minigames/ si no existe
+            dst = minigames_out / path.name
+            if not dst.exists():
+                shutil.copy2(path, dst)
 
     inv_path = minigames_out / "inventory.json"
     with open(inv_path, "w", encoding="utf-8") as f:

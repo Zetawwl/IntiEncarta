@@ -79,16 +79,29 @@ pub struct SearchResult {
 /// Mapa de colores e iconos para los 10 mundos temáticos
 pub fn world_meta(id: &str) -> (&'static str, &'static str) {
     match id {
-        "1121538714" => ("🌍", "#2e7d32"), // Paisajes y regiones — verde bosque
-        "1121538715" => ("🌿", "#388e3c"), // Los seres vivos — verde naturaleza
-        "1121538716" => ("🔬", "#1565c0"), // Ciencia y técnica — azul ciencia
-        "1121538717" => ("🔢", "#6a1b9a"), // Matemáticas — púrpura
-        "1121538718" => ("⚽", "#e65100"), // Deportes — naranja
-        "1121538719" => ("🏛️", "#bf360c"), // Historia — rojo terracota
-        "1121538720" => ("🏘️", "#0277bd"), // Nuestra sociedad — azul
-        "1121538721" => ("📖", "#4a148c"), // Lengua y literatura — violeta
-        "1121538722" => ("🎨", "#c62828"), // Las artes — rojo carmesí
-        "1121541368" => ("🎮", "#00838f"), // Juega y aprende — teal
+        "1121538714" => ("🌍", "#2e7d32"), // Paisajes y regiones — Tierra / Paisaje
+        "1121538715" => ("🐯", "#e65100"), // Los seres vivos — Tigre clásico Encarta
+        "1121538716" => ("🔬", "#1565c0"), // Ciencia y técnica — Microscopio / Ciencia
+        "1121538717" => ("🧮", "#6a1b9a"), // Matemáticas — Ábaco clásico Encarta
+        "1121538718" => ("⚽", "#d84315"), // Deportes — Pelota fútbol
+        "1121538719" => ("🏛️", "#bf360c"), // Historia — Faraón / Templo clásico
+        "1121538720" => ("🏘️", "#0277bd"), // Nuestra sociedad — Casas / Sociedad
+        "1121538721" => ("📖", "#4a148c"), // Lengua y literatura — Libro abierto
+        "1121538722" => ("🎨", "#c62828"), // Las artes — Paleta de pintor clásico
+        "1121541368" => ("🎮", "#00838f"), // Juega y aprende — Juegos interactivos
         _             => ("📚", "#546e7a"), // Fallback
     }
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct MinigameItem {
+    pub filename: String,
+    pub title: String,
+    pub extension: String,
+    pub size_bytes: i64,
+    pub item_type: String,
+    pub source_package: String,
+    pub file_path: String,
+    pub caption: Option<String>,
+    pub thumb_path: Option<String>,
 }
