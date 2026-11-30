@@ -48,6 +48,12 @@ def log(msg, level="INFO"):
     print(f"{timestamp} {prefix} {msg}", flush=True)
 
 
+def emit_progress(percent: int, stage: str):
+    """Emite marcadores estructurados de progreso para la interfaz gráfica Tauri."""
+    pct = max(0, min(100, int(percent)))
+    print(f"PROGRESS:{pct}:{stage}", flush=True)
+
+
 def compile_decompressor(c_source_path: Path, build_dir: Path) -> Path:
     """Compila el helper C de 32-bits si no existe o si el código fuente ha cambiado."""
     build_dir.mkdir(parents=True, exist_ok=True)
@@ -580,18 +586,35 @@ def process_multimedia_and_minigames(
 
     log(f"Trabajos de conversión multimedia: {len(image_jobs)} imágenes, {len(video_jobs)} videos, {len(audio_jobs)} audios.", "INFO")
 
-    # Ejecución paralela de conversiones
+    # Ejecución paralela de conversiones con reportes incrementales
     t0 = time.time()
+    total_conv = len(image_jobs) + len(audio_jobs) + len(video_jobs)
+    done_conv = 0
+    last_pct = 60
+
+    def report_conv():
+        nonlocal done_conv, last_pct
+        done_conv += 1
+        if total_conv > 0:
+            pct = 60 + int((done_conv / total_conv) * 24)
+            if pct >= last_pct + 2 or done_conv == total_conv:
+                last_pct = pct
+                emit_progress(pct, f"Convirtiendo multimedia ({done_conv}/{total_conv})...")
+
     with ProcessPoolExecutor(max_workers=workers) as executor:
-        # Imágenes
-        if image_jobs:
-            list(executor.map(convert_image_job, image_jobs))
-        # Audios
-        if audio_jobs:
-            list(executor.map(convert_audio_job, audio_jobs))
-        # Videos
-        if video_jobs:
-            list(executor.map(convert_video_job, video_jobs))
+        futures = []
+        for job in image_jobs:
+            futures.append(executor.submit(convert_image_job, job))
+        for job in audio_jobs:
+            futures.append(executor.submit(convert_audio_job, job))
+        for job in video_jobs:
+            futures.append(executor.submit(convert_video_job, job))
+        for fut in as_completed(futures):
+            try:
+                fut.result()
+            except Exception:
+                pass
+            report_conv()
 
     # Copia de minijuegos referenciados
     for src, dst in minigame_copies:
@@ -691,26 +714,24 @@ def generate_pack_files_and_db(
         json.dump(manifest, f, indent=2, ensure_ascii=False)
     log(f"Manifiesto guardado en {manifest_path}", "SUCCESS")
 
-    # 3. Base de datos SQLite FTS5
+    # 3. Base de datos SQLite FTS5 (conservando otros paquetes multipaquete)
     db_path = output_dir / "catalog.db"
-    if db_path.exists():
-        db_path.unlink()
-
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
 
     cur.execute("""
-        CREATE TABLE categories (
+        CREATE TABLE IF NOT EXISTS categories (
             id TEXT PRIMARY KEY,
             title TEXT NOT NULL,
             world_id TEXT NOT NULL,
             world_name TEXT NOT NULL,
-            article_count INTEGER DEFAULT 0
+            article_count INTEGER DEFAULT 0,
+            pack_id TEXT NOT NULL DEFAULT '00_encarta_clasico'
         )
     """)
 
     cur.execute("""
-        CREATE TABLE articles (
+        CREATE TABLE IF NOT EXISTS articles (
             id TEXT PRIMARY KEY,
             title TEXT NOT NULL,
             category_id TEXT NOT NULL,
@@ -722,12 +743,13 @@ def generate_pack_files_and_db(
             path TEXT NOT NULL,
             has_images INTEGER DEFAULT 0,
             has_video INTEGER DEFAULT 0,
-            has_audio INTEGER DEFAULT 0
+            has_audio INTEGER DEFAULT 0,
+            pack_id TEXT NOT NULL DEFAULT '00_encarta_clasico'
         )
     """)
 
     cur.execute("""
-        CREATE TABLE media (
+        CREATE TABLE IF NOT EXISTS media (
             id TEXT PRIMARY KEY,
             article_id TEXT,
             media_type TEXT,
@@ -735,12 +757,13 @@ def generate_pack_files_and_db(
             caption TEXT,
             credit TEXT,
             file_path TEXT,
-            thumb_path TEXT
+            thumb_path TEXT,
+            pack_id TEXT NOT NULL DEFAULT '00_encarta_clasico'
         )
     """)
 
     cur.execute("""
-        CREATE VIRTUAL TABLE articles_fts USING fts5(
+        CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
             id UNINDEXED,
             title,
             preview,
@@ -749,10 +772,29 @@ def generate_pack_files_and_db(
         )
     """)
 
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS pack_settings (
+            pack_id TEXT PRIMARY KEY,
+            enabled INTEGER NOT NULL DEFAULT 1
+        )
+    """)
+
+    for tbl in ("categories", "articles", "media"):
+        cols = [r[1] for r in cur.execute(f"PRAGMA table_info({tbl})").fetchall()]
+        if "pack_id" not in cols:
+            cur.execute(f"ALTER TABLE {tbl} ADD COLUMN pack_id TEXT NOT NULL DEFAULT '00_encarta_clasico'")
+
+    cur.execute(
+        "DELETE FROM articles_fts WHERE id IN (SELECT id FROM articles WHERE COALESCE(pack_id, '00_encarta_clasico') = '00_encarta_clasico')"
+    )
+    cur.execute("DELETE FROM media WHERE COALESCE(pack_id, '00_encarta_clasico') = '00_encarta_clasico'")
+    cur.execute("DELETE FROM articles WHERE COALESCE(pack_id, '00_encarta_clasico') = '00_encarta_clasico'")
+    cur.execute("DELETE FROM categories WHERE COALESCE(pack_id, '00_encarta_clasico') = '00_encarta_clasico'")
+
     # Insertar categorías
     for sc_id, sc in subcategories.items():
         cur.execute(
-            "INSERT INTO categories VALUES (?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO categories (id, title, world_id, world_name, article_count, pack_id) VALUES (?, ?, ?, ?, ?, '00_encarta_clasico')",
             (sc_id, sc['title'], sc['world_id'], sc['world_name'], len(sc['articles']))
         )
 
@@ -771,6 +813,7 @@ def generate_pack_files_and_db(
         
         article_data = {
             "id": aid,
+            "pack_id": "00_encarta_clasico",
             "title": ameta.get('title', ''),
             "preview": ameta.get('preview', ''),
             "category_id": ameta.get('category_id', ''),
@@ -789,7 +832,11 @@ def generate_pack_files_and_db(
 
         # Insertar en BD
         cur.execute(
-            "INSERT INTO articles VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            """
+            INSERT OR REPLACE INTO articles
+            (id, title, category_id, category_name, world_id, world_name, preview, word_count, path, has_images, has_video, has_audio, pack_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '00_encarta_clasico')
+            """,
             (
                 aid,
                 ameta.get('title', ''),
@@ -813,7 +860,7 @@ def generate_pack_files_and_db(
 
         for m in media_list:
             cur.execute(
-                "INSERT OR REPLACE INTO media VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO media (id, article_id, media_type, title, caption, credit, file_path, thumb_path, pack_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '00_encarta_clasico')",
                 (
                     m['id'],
                     aid,
@@ -825,6 +872,8 @@ def generate_pack_files_and_db(
                     m.get('thumb_path', '')
                 )
             )
+
+    cur.execute("INSERT OR IGNORE INTO pack_settings (pack_id, enabled) VALUES ('00_encarta_clasico', 1)")
 
     conn.commit()
     conn.close()
@@ -930,23 +979,29 @@ def main():
         sys.exit(1)
 
     # 1. Compilar descompresor C
+    emit_progress(5, "Compilando descompresor nativo de archivos .AKC...")
     script_dir = Path(__file__).resolve().parent
     c_source = script_dir / "decompress_akc.c"
     decompressor_bin = compile_decompressor(c_source, build_dir)
 
     # 2. Extraer archivos de la ISO sin root
+    emit_progress(15, "Extrayendo archivos base desde la imagen ISO...")
     raw_dir = extract_iso_assets(iso_path, build_dir)
 
     # 3. Descomprimir CONTKDC y DATAKDC
+    emit_progress(28, "Descomprimiendo contenedores CONTKDC.AKC y DATAKDC.AKC...")
     contkdc_bin, datakdc_bin = decompress_akc_files(raw_dir, build_dir, decompressor_bin)
 
     # 4. Desempaquetar paquetes Hxs/EIT e indexar assets
+    emit_progress(40, "Desempaquetando recursos multimedia HxS / EIT...")
     asset_map = unpack_eit_containers(raw_dir, build_dir)
 
     # 5. Parsear metadatos y categorías
+    emit_progress(50, "Analizando mundos, categorías y metadatos...")
     worlds, subcategories, articles_meta, media_meta = parse_metadata(datakdc_bin)
 
     # 6. Parsear contenidos de texto de artículos
+    emit_progress(56, "Procesando textos HTML5 de artículos...")
     articles_content = parse_articles_content(contkdc_bin)
 
     # 7. Seleccionar artículos respetando --limit y garantizando artículos clave
@@ -967,20 +1022,25 @@ def main():
     log(f"Artículos seleccionados para extracción: {len(selected)}", "INFO")
 
     # 8. Convertir multimedia y procesar minigames
+    emit_progress(60, "Convirtiendo imágenes, videos y audios multimedia...")
     resolved_media = process_multimedia_and_minigames(
         selected, articles_meta, media_meta, asset_map, pack_dir, workers=args.workers
     )
+    emit_progress(86, "Inventariando actividades interactivas y minijuegos...")
     total_minigames = inventory_and_copy_all_minigames(asset_map, pack_dir)
 
     # 9. Generar manifest.json, categories.json, articles/<refid>.json y catalog.db
+    emit_progress(92, "Generando manifest.json e indexando SQLite FTS5...")
     generate_pack_files_and_db(
         output_dir, pack_dir, worlds, subcategories, selected,
         articles_meta, articles_content, resolved_media, total_minigames
     )
 
     # 10. Validación integral
+    emit_progress(97, "Verificando integridad de recursos y búsqueda...")
     verify_pipeline(output_dir, pack_dir, selected)
 
+    emit_progress(100, "Importación completada con éxito")
     log("=== Proceso finalizado con éxito ===", "SUCCESS")
 
 

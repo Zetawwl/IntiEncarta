@@ -119,6 +119,33 @@ export interface AppInfo {
   active_packs_count?: number;
 }
 
+export interface SetupStatus {
+  db_exists: boolean;
+  has_any_pack: boolean;
+  has_classic_pack: boolean;
+  active_packs: string[];
+  total_articles: number;
+  default_output_dir: string;
+  suggested_iso_path: string;
+}
+
+export interface IsoValidation {
+  valid: boolean;
+  message: string;
+  found_contkdc: boolean;
+  found_msencdat: boolean;
+  size_mb: number;
+}
+
+export interface IsoProgressEvent {
+  percent: number | null;
+  stage: string | null;
+  log_line: string | null;
+  finished: boolean;
+  success: boolean;
+  error: string | null;
+}
+
 // ── Funciones de API ────────────────────────────────────────────────────────
 
 export const api = {
@@ -180,6 +207,26 @@ export const api = {
 
   togglePack(packId: string, enabled: boolean): Promise<PackInfo[]> {
     return invoke<PackInfo[]>("toggle_pack", { packId, enabled });
+  },
+
+  checkSetupStatus(): Promise<SetupStatus> {
+    return invoke<SetupStatus>("check_setup_status");
+  },
+
+  pickIsoFile(): Promise<string | null> {
+    return invoke<string | null>("pick_iso_file");
+  },
+
+  validateIsoFile(isoPath: string): Promise<IsoValidation> {
+    return invoke<IsoValidation>("validate_iso_file", { isoPath });
+  },
+
+  startIsoImport(isoPath: string): Promise<void> {
+    return invoke<void>("start_iso_import", { isoPath });
+  },
+
+  cancelIsoImport(): Promise<boolean> {
+    return invoke<boolean>("cancel_iso_import");
   },
 };
 

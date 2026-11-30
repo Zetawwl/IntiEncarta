@@ -1,6 +1,7 @@
 // src/components/MinigamePlayerModal.ts — Reproductor clásico integrado y motores nativos (.swf, .iax, .dcr)
 import { api, assetUrl, type MinigameItem } from "../api";
 import { router } from "../router";
+import { getEffectiveGamesVolume, onPreferencesChange } from "../utils/preferences";
 
 let activePlayerInstance: any = null;
 let extraPlayerInstances: any[] = [];
@@ -9,6 +10,31 @@ let audioCtx: AudioContext | null = null;
 let activeAudioEl: HTMLAudioElement | null = null;
 let activeBlobUrls: string[] = [];
 let activeDragCleanup: (() => void) | null = null;
+
+function applyPlayerVolume(player: any): void {
+  if (!player) return;
+  try {
+    const vol = getEffectiveGamesVolume();
+    if ("volume" in player) {
+      player.volume = vol;
+    }
+  } catch (_) {}
+}
+
+function syncGameAudioVolumes(): void {
+  const vol = getEffectiveGamesVolume();
+  if (activeAudioEl) {
+    activeAudioEl.muted = vol === 0;
+    activeAudioEl.volume = vol;
+  }
+  applyPlayerVolume(activePlayerInstance);
+  extraPlayerInstances.forEach(applyPlayerVolume);
+  document.querySelectorAll<any>("ruffle-player").forEach(applyPlayerVolume);
+}
+
+onPreferencesChange(() => {
+  syncGameAudioVolumes();
+});
 
 function registerBlobUrl(url: string): string {
   activeBlobUrls.push(url);
@@ -71,6 +97,8 @@ function getAudioContext(): AudioContext {
 
 export function playChime(success: boolean) {
   try {
+    const vol = getEffectiveGamesVolume();
+    if (vol <= 0.001) return;
     const ctx = getAudioContext();
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -84,7 +112,7 @@ export function playChime(success: boolean) {
       osc.frequency.setValueAtTime(659.25, now + 0.08);
       osc.frequency.setValueAtTime(783.99, now + 0.16);
       osc.frequency.setValueAtTime(1046.50, now + 0.24);
-      gain.gain.setValueAtTime(0.2, now);
+      gain.gain.setValueAtTime(0.2 * vol, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
       osc.start(now);
       osc.stop(now + 0.55);
@@ -92,7 +120,7 @@ export function playChime(success: boolean) {
       osc.type = "triangle";
       osc.frequency.setValueAtTime(260, now);
       osc.frequency.linearRampToValueAtTime(160, now + 0.25);
-      gain.gain.setValueAtTime(0.2, now);
+      gain.gain.setValueAtTime(0.2 * vol, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
       osc.start(now);
       osc.stop(now + 0.35);
@@ -104,6 +132,8 @@ export function playChime(success: boolean) {
 
 export function playDiceSound() {
   try {
+    const vol = getEffectiveGamesVolume();
+    if (vol <= 0.001) return;
     const ctx = getAudioContext();
     const now = ctx.currentTime;
     for (let i = 0; i < 4; i++) {
@@ -114,7 +144,7 @@ export function playDiceSound() {
       osc.type = "square";
       const freq = 450 + Math.random() * 500;
       osc.frequency.setValueAtTime(freq, now + i * 0.06);
-      gain.gain.setValueAtTime(0.08, now + i * 0.06);
+      gain.gain.setValueAtTime(0.08 * vol, now + i * 0.06);
       gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.06 + 0.04);
       osc.start(now + i * 0.06);
       osc.stop(now + i * 0.06 + 0.05);
@@ -213,6 +243,9 @@ export async function playAudioFile(filename: string, actId?: string) {
       const blob = new Blob([new Uint8Array(bytes)], { type: mime });
       const blobUrl = registerBlobUrl(URL.createObjectURL(blob));
       const audio = new Audio(blobUrl);
+      const vol = getEffectiveGamesVolume();
+      audio.muted = vol === 0;
+      audio.volume = vol;
       activeAudioEl = audio;
       audio.onended = () => {
         if (activeAudioEl === audio) activeAudioEl = null;
@@ -535,6 +568,7 @@ async function renderSwfPlayer(item: MinigameItem, container: HTMLElement) {
     backgroundColor: "#111111",
     letterbox: "on",
   });
+  applyPlayerVolume(player);
 }
 
 /** Enrutador principal de los 6 motores de archivos .IAX */
@@ -926,6 +960,7 @@ async function renderSlideShowOrVr(
           wmode: "transparent",
           letterbox: "on",
         });
+        applyPlayerVolume(player);
       }
 
       if (slide.audio) {
@@ -1118,6 +1153,7 @@ async function renderSlideShowOrVr(
           wmode: "transparent",
           letterbox: "on",
         });
+        applyPlayerVolume(player);
       }
     }
 
@@ -1589,6 +1625,7 @@ async function renderDragDropGame(
         wmode: "transparent",
         letterbox: "on",
       });
+      applyPlayerVolume(player);
     }
   }
 
@@ -1625,6 +1662,7 @@ async function renderDragDropGame(
             wmode: "transparent",
             letterbox: "on",
           });
+          applyPlayerVolume(miniPlayer);
           const parentBtn = preview.closest(".dd-token-btn");
           const textEl = parentBtn?.querySelector(".dd-token-text") as HTMLElement | null;
           if (textEl && (textEl.textContent?.startsWith("Ficha ") || /^\d+$/.test(textEl.textContent || ""))) {
@@ -1784,6 +1822,7 @@ async function renderDragDropGame(
                     wmode: "transparent",
                     letterbox: "on",
                   });
+                  applyPlayerVolume(slotPlayer);
                 }
               } catch (err) {
                 console.warn("Error rendering placed SWF in slot:", err);
@@ -2560,6 +2599,7 @@ async function renderZflFlash(
         backgroundColor: "#111111",
         letterbox: "on",
       });
+      applyPlayerVolume(player);
     }
   } else {
     container.innerHTML = `
@@ -2865,6 +2905,7 @@ function renderNativeMatchGame(
           wmode: "transparent",
           letterbox: "on",
         });
+        applyPlayerVolume(player);
         return;
       }
     } catch (_) {}

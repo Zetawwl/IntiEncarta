@@ -1,28 +1,52 @@
-// src/main.ts — Punto de entrada: inicializa NavBar, SearchBar y el router
+// src/main.ts — Punto de entrada: inicializa NavBar, SearchBar, preferencias y el router
 import "./style.css";
+import { api } from "./api";
 import { router, type Route } from "./router";
-import { renderNavBar } from "./components/NavBar";
+import { initNavBarAudioControls, renderNavBar } from "./components/NavBar";
 import { renderSearchBar } from "./components/SearchBar";
 import { HomeView, initHomeEvents } from "./views/HomeView";
 import { WorldView, initWorldEvents } from "./views/WorldView";
 import { CategoryView } from "./views/CategoryView";
 import { ArticleView } from "./views/ArticleView";
 import { SearchView } from "./views/SearchView";
+import { SetupWizardView, cleanupSetupWizardListeners, initSetupWizardEvents } from "./views/SetupWizardView";
 import { closeMinigameModal, renderIntegratedMinigameView } from "./components/MinigamePlayerModal";
 import { closeSettingsModal, openSettingsModal } from "./components/SettingsModal";
+import { applyPreferencesToDom, stepUiScale, syncArticleMediaVolumes } from "./utils/preferences";
+
+// Aplicar escala HiDPI / Zoom y preferencias de audio al arrancar
+applyPreferencesToDom();
 
 const navbar = document.getElementById("navbar")!;
 const viewEl = document.getElementById("view")!;
 
-// Renderizar barra de navegación fija (con botones atrás/adelante y búsqueda)
+// Renderizar barra de navegación fija (con botones atrás/adelante, búsqueda, audio y configuración)
 navbar.innerHTML = renderNavBar();
 renderSearchBar(document.getElementById("search-bar-container")!);
+initNavBarAudioControls(() => {
+  void openSettingsModal();
+});
 
 // Botones de historial y configuración
 document.getElementById("btn-back")!.addEventListener("click", () => router.back());
 document.getElementById("btn-forward")!.addEventListener("click", () => router.forward());
 document.getElementById("btn-settings")?.addEventListener("click", () => {
-  openSettingsModal();
+  void openSettingsModal();
+});
+
+// Atajos de teclado estándar para Zoom / HiDPI (Ctrl + +, Ctrl + -, Ctrl + 0)
+window.addEventListener("keydown", (e) => {
+  if (!e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "+" || e.key === "=" || e.code === "NumpadAdd") {
+    e.preventDefault();
+    stepUiScale(1);
+  } else if (e.key === "-" || e.key === "_" || e.code === "NumpadSubtract") {
+    e.preventDefault();
+    stepUiScale(-1);
+  } else if (e.key === "0" || e.code === "Numpad0") {
+    e.preventDefault();
+    stepUiScale(0);
+  }
 });
 
 // Logo → inicio
@@ -40,6 +64,7 @@ router.init(async (route: Route) => {
   // Cerrar cualquier modal o visor superpuesto antes de cambiar de ruta
   closeMinigameModal();
   closeSettingsModal();
+  cleanupSetupWizardListeners();
   const lightbox = document.getElementById("lightbox");
   if (lightbox) {
     lightbox.classList.add("hidden");
@@ -68,6 +93,12 @@ router.init(async (route: Route) => {
         viewEl.innerHTML = html;
         initHomeEvents();
         break;
+      case "setup":
+        html = await SetupWizardView();
+        if (currentSeq !== navSeq) return;
+        viewEl.innerHTML = html;
+        initSetupWizardEvents();
+        break;
       case "world":
         html = await WorldView(route.id, route.area);
         if (currentSeq !== navSeq) return;
@@ -84,6 +115,7 @@ router.init(async (route: Route) => {
         if (currentSeq !== navSeq) return;
         viewEl.innerHTML = html;
         attachArticleHandlers();
+        syncArticleMediaVolumes(viewEl);
         break;
       case "minigame":
         if (currentSeq !== navSeq) return;
@@ -104,6 +136,16 @@ router.init(async (route: Route) => {
     }
   }
 });
+
+// Si la aplicación arranca sin ningún paquete instalado en catalog.db, abrir asistente ISO
+void (async () => {
+  try {
+    const status = await api.checkSetupStatus();
+    if (!status.has_any_pack && !location.hash.startsWith("#/setup")) {
+      router.navigate("#/setup");
+    }
+  } catch (_) {}
+})();
 
 /** Conecta el lightbox a las imágenes del artículo actual */
 function attachArticleHandlers() {

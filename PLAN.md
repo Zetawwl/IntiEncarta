@@ -99,11 +99,11 @@
 2. [x] Desarrollar el primer paquete de expansión moderno (Programación Básica, Robótica, Astronomía actual, Ecología) en `content_sources/01_expansion_ciencia_moderna/`.
 3. [x] Integrar soporte opcional para TTS local (como Piper TTS o `espeak-ng`) para narraciones automáticas y soporte multipaquete en backend/frontend.
 
-### Fase 6: Asistente de Instalación (ISO Importer) y Pulido UX [SIGUIENTE]
-1. Integrar el script de la Fase 1 en una pantalla de bienvenida gráfica ("Selecciona tu ISO para comenzar").
-2. Añadir barra de progreso, escalado HiDPI y controles de volumen independientes.
+### Fase 6: Asistente de Instalación (ISO Importer) y Pulido UX [COMPLETADA]
+1. [x] Integrar el script de la Fase 1 en una pantalla de bienvenida gráfica ("Selecciona tu ISO para comenzar") (`SetupWizardView.ts`, comandos Rust sin crates externos `check_setup_status`, `pick_iso_file`, `validate_iso_file`, `start_iso_import`, `cancel_iso_import`).
+2. [x] Añadir barra de progreso en tiempo real (`PROGRESS:<pct>:<etapa>` + eventos `iso-import-progress`), escalado HiDPI (`90%–125%` + atajos `Ctrl + +`/`-`/`0`) y controles de volumen independientes (`Multimedia / Artículos` vs `Juegos y Actividades` + `Mute`).
 
-### Fase 7: Empaquetado y Distribución en Linux
+### Fase 7: Empaquetado y Distribución en Linux [SIGUIENTE]
 1. Generar **AppImage** autocontenido.
 2. Crear manifiesto **Flatpak** y **`PKGBUILD`** para Arch Linux (AUR).
 
@@ -117,6 +117,7 @@
 - **Fase 3 — Prototipo del Motor Gráfico e Interfaz (MVP): CERRADA Y COMPLETADA (100%).**
 - **Fase 4 — Recreación y Reproducción de Minijuegos y Actividades Interactivas: CERRADA Y COMPLETADA (100%).**
 - **Fase 5 — Herramientas de Creación y Expansión Educativa: CERRADA Y COMPLETADA (100%).**
+- **Fase 6 — Asistente de Instalación (ISO Importer) y Pulido UX: CERRADA Y COMPLETADA (100%).**
 
 ### Métricas Oficiales de la Extracción Completa (`~/.local/share/inti-encarta/`)
 - **Artículos:** 749 artículos completos (100% de Mi Primera Encarta) en JSON y HTML5 semántico limpio (`packs/00_encarta_clasico/articles/*.json`).
@@ -205,10 +206,13 @@
       - **Motor Multipaquetes (`db.rs`, `lib.rs`, `commands.rs`, `api.ts`, `SettingsModal.ts`):** Migración retrocompatible automática de `catalog.db` (`pack_id` en `articles`, `categories` y `media` más tabla `pack_settings`), resolución dinámica de activos `inti://localhost/packs/<pack_id>/...` para múltiples paquetes coexistiendo simultáneamente y gestión activar/desactivar paquetes en vivo desde Configuración (`get_packs`, `toggle_pack`) con insignias visuales de expansión en `CategoryView`, `ArticleView` y `SearchView`.
       - **Conversor CLI Pack Builder (`scripts/pack_builder.py`):** Compila carpetas Markdown (frontmatter YAML/JSON) + multimedia local con conversión automática vía `ffmpeg`/`rsvg-convert`/`magick` a `.webp`, `.ogg` y `.webm`, indexación FTS5 idempotente por `pack_id`, validación de 0 enlaces rotos y soporte opcional `--tts` (`piper` / `espeak-ng`).
       - **Paquete `01_expansion_ciencia_moderna` (`content_sources/01_expansion_ciencia_moderna/`):** 8 artículos educativos originales en español con 8 diagramas vectoriales propios compilados e indexados en `~/.local/share/inti-encarta/packs/01_expansion_ciencia_moderna/` (Programación Básica, Robótica, Astronomía actual y Ecología moderna).
+   14. **Asistente Gráfico ISO Importer y Pulido UX (Cierre Fase 6):**
+      - **Asistente de bienvenida e importación ISO (`SetupWizardView.ts`, `lib.rs`, `commands.rs`, `extract_and_convert.py`, `router.ts`, `main.ts`):** Detección automática al arranque (`check_setup_status`, inicialización segura cuando no existe `catalog.db`, permitiendo continuar sin ISO si existen paquetes libres o abrir manualmente `#/setup` desde Configuración); selector nativo de escritorio (`pick_iso_file` vía `kdialog` / `zenity` con respaldo manual), validación estructural ISO (`EE/KIDS/CONTKDC.AKC` y `MSENCDAT.DLL`) mediante `7z l`, y ejecución en segundo plano transmitiendo `PROGRESS:<pct>:<etapa>` por eventos Tauri `iso-import-progress` con barra de progreso animada, logs en vivo y cancelación (`cancel_iso_import`), preservando intactos los demás paquetes multipaquete en `catalog.db`.
+      - **Controles de volumen independientes y escala HiDPI (`preferences.ts`, `NavBar.ts`, `SettingsModal.ts`, `MinigamePlayerModal.ts`, `style.css`):** Botón rápido de volumen en `NavBar` con popover desplegable y sliders sincronizados en Configuración para **Multimedia / Artículos**, **Juegos y Actividades** (WebAudio + Blob + `<ruffle-player>`) y **Silenciar todo** persistentes en `localStorage`; escala de interfaz HiDPI (`90%`, `100%`, `110%`, `125%`) más atajos `Ctrl + +`, `Ctrl + -` y `Ctrl + 0`.
 
 ### Bloqueos activos
-- Ninguno. Las Fases 1, 2, 3, 4 y 5 están concluidas con éxito total (100%).
-- **Siguiente paso:** Iniciar Fase 6 (Asistente gráfico de importación de ISO y pulido UX HiDPI/audio).
+- Ninguno. Las Fases 1, 2, 3, 4, 5 y 6 están concluidas con éxito total (100%).
+- **Siguiente paso:** Iniciar Fase 7 final (empaquetado y distribución en Linux: AppImage, Flatpak y PKGBUILD AUR).
 
 ---
 

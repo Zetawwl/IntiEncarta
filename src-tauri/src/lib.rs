@@ -3,14 +3,16 @@
 mod db;
 mod commands;
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use rusqlite::Connection;
 use tauri::Manager;
 
 pub struct AppState {
     pub db: Mutex<Connection>,
+    pub data_dir: std::path::PathBuf,
     pub packs_dir: std::path::PathBuf,
     pub pack_dir: std::path::PathBuf,
+    pub importer_pid: Arc<Mutex<Option<u32>>>,
 }
 
 /// Resuelve rutas multimedia de cualquier paquete activo dentro de `~/.local/share/inti-encarta/packs/`
@@ -167,16 +169,11 @@ pub fn run() {
             let packs_dir = data_dir.join("packs");
             let pack_dir = packs_dir.join("00_encarta_clasico");
 
-            if !db_path.exists() {
-                return Err(format!(
-                    "No se encontró catalog.db en {:?}. \
-                     Ejecuta primero scripts/extract_and_convert.py o scripts/pack_builder.py.",
-                    db_path
-                ).into());
-            }
+            std::fs::create_dir_all(&packs_dir)
+                .expect("Error creando directorio base de paquetes inti-encarta");
 
             let conn = Connection::open(&db_path)
-                .expect("Error abriendo catalog.db");
+                .expect("Error abriendo o creando catalog.db");
 
             // Optimizaciones de SQLite para lecturas frecuentes
             conn.execute_batch("
@@ -187,12 +184,14 @@ pub fn run() {
             ").unwrap();
 
             commands::ensure_multi_pack_schema(&conn, &packs_dir)
-                .expect("Error migrando esquema multipaquete");
+                .expect("Error inicializando esquema de base de datos");
 
             app.manage(AppState {
                 db: Mutex::new(conn),
+                data_dir,
                 packs_dir,
                 pack_dir,
+                importer_pid: Arc::new(Mutex::new(None)),
             });
 
             log::info!("IntiEncarta iniciado — Base de datos en {:?}", db_path);
@@ -214,6 +213,11 @@ pub fn run() {
             commands::get_app_info,
             commands::get_packs,
             commands::toggle_pack,
+            commands::check_setup_status,
+            commands::pick_iso_file,
+            commands::validate_iso_file,
+            commands::start_iso_import,
+            commands::cancel_iso_import,
         ])
         .run(tauri::generate_context!())
         .expect("Error iniciando IntiEncarta");

@@ -2,6 +2,7 @@
 
 export type Route =
   | { name: "home" }
+  | { name: "setup" }
   | { name: "world"; id: string; area?: string }
   | { name: "category"; id: string; worldId: string }
   | { name: "article"; id: string }
@@ -37,6 +38,7 @@ class Router {
   private _parse(hash: string): Route {
     const h = hash.replace(/^#/, "") || "/";
     if (h === "/" || h === "") return { name: "home" };
+    if (h === "/setup") return { name: "setup" };
 
     const m_world = h.match(/^\/world\/([^/?#]+)(?:\?area=([^&#]*))?$/);
     if (m_world) {

@@ -4,10 +4,58 @@ use crate::db::*;
 use crate::AppState;
 use rusqlite::{params, Connection};
 use serde_json::Value;
-use tauri::State;
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use tauri::{Emitter, Manager, State};
 
-/// Garantiza que catalog.db soporte múltiples paquetes con migración retrocompatible
+/// Garantiza que catalog.db tenga todas las tablas base y soporte multipaquete retrocompatible
 pub fn ensure_multi_pack_schema(conn: &Connection, packs_dir: &std::path::Path) -> Result<(), String> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS categories (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            world_id TEXT NOT NULL,
+            world_name TEXT NOT NULL,
+            article_count INTEGER DEFAULT 0,
+            pack_id TEXT NOT NULL DEFAULT '00_encarta_clasico'
+        );
+        CREATE TABLE IF NOT EXISTS articles (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            category_id TEXT NOT NULL,
+            category_name TEXT NOT NULL,
+            world_id TEXT NOT NULL,
+            world_name TEXT NOT NULL,
+            preview TEXT,
+            word_count INTEGER,
+            path TEXT NOT NULL,
+            has_images INTEGER DEFAULT 0,
+            has_video INTEGER DEFAULT 0,
+            has_audio INTEGER DEFAULT 0,
+            pack_id TEXT NOT NULL DEFAULT '00_encarta_clasico'
+        );
+        CREATE TABLE IF NOT EXISTS media (
+            id TEXT PRIMARY KEY,
+            article_id TEXT,
+            media_type TEXT,
+            title TEXT,
+            caption TEXT,
+            credit TEXT,
+            file_path TEXT,
+            thumb_path TEXT,
+            pack_id TEXT NOT NULL DEFAULT '00_encarta_clasico'
+        );
+        CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
+            id UNINDEXED,
+            title,
+            preview,
+            content,
+            tokenize='unicode61'
+        );",
+    )
+    .map_err(|e| format!("Error creando esquema base SQLite: {}", e))?;
+
     for table in &["articles", "categories", "media"] {
         let mut has_pack_id = false;
         if let Ok(mut stmt) = conn.prepare(&format!("PRAGMA table_info({})", table)) {
@@ -1266,6 +1314,434 @@ pub fn get_app_info(state: State<AppState>) -> Result<AppInfo, String> {
         packs_count,
         active_packs_count,
     })
+}
+
+#[derive(serde::Serialize, Clone)]
+pub struct IsoProgressPayload {
+    pub percent: Option<u32>,
+    pub stage: Option<String>,
+    pub log_line: Option<String>,
+    pub finished: bool,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+fn find_suggested_iso() -> String {
+    let mut candidates = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        candidates.push(home.join("Descargas/encarta/Encarta.iso"));
+        candidates.push(home.join("Descargas/Encarta.iso"));
+        candidates.push(home.join("Downloads/encarta/Encarta.iso"));
+        candidates.push(home.join("Downloads/Encarta.iso"));
+    }
+    for cand in candidates {
+        if cand.is_file() {
+            return cand.to_string_lossy().to_string();
+        }
+    }
+    String::new()
+}
+
+fn resolve_extractor_script() -> Result<std::path::PathBuf, String> {
+    let mut candidates = vec![
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../scripts/extract_and_convert.py"),
+        std::path::PathBuf::from("scripts/extract_and_convert.py"),
+    ];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            candidates.push(parent.join("scripts/extract_and_convert.py"));
+            candidates.push(parent.join("../scripts/extract_and_convert.py"));
+            candidates.push(parent.join("../Resources/scripts/extract_and_convert.py"));
+        }
+    }
+    for cand in candidates {
+        if cand.is_file() {
+            return Ok(std::fs::canonicalize(&cand).unwrap_or(cand));
+        }
+    }
+    Err("No se encontró scripts/extract_and_convert.py en el proyecto.".to_string())
+}
+
+/// Comprueba si catalog.db y al menos un paquete educativo están disponibles al iniciar
+#[tauri::command]
+pub fn check_setup_status(state: State<AppState>) -> Result<SetupStatus, String> {
+    let db_path = state.data_dir.join("catalog.db");
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let packs = collect_installed_packs(&db, &state.packs_dir);
+    let active_packs: Vec<String> = packs
+        .iter()
+        .filter(|p| p.enabled)
+        .map(|p| p.pack_id.clone())
+        .collect();
+    let total_articles: i64 = packs.iter().filter(|p| p.enabled).map(|p| p.total_articles).sum();
+    let has_classic_pack = packs.iter().any(|p| p.pack_id == "00_encarta_clasico");
+    let has_any_pack = !packs.is_empty() && (total_articles > 0 || has_classic_pack);
+
+    Ok(SetupStatus {
+        db_exists: db_path.is_file(),
+        has_any_pack,
+        has_classic_pack,
+        active_packs,
+        total_articles,
+        default_output_dir: state.data_dir.to_string_lossy().to_string(),
+        suggested_iso_path: find_suggested_iso(),
+    })
+}
+
+fn run_native_iso_picker(start_dir: &str) -> Result<Option<String>, String> {
+    let prefer_kde = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_lowercase()
+        .contains("kde");
+
+    let has_cmd = |name: &str| {
+        Command::new("which")
+            .arg(name)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    };
+
+    let pickers: Vec<&str> = if prefer_kde {
+        vec!["kdialog", "zenity"]
+    } else {
+        vec!["zenity", "kdialog"]
+    };
+
+    for picker in pickers {
+        if !has_cmd(picker) {
+            continue;
+        }
+        let output = if picker == "kdialog" {
+            Command::new("kdialog")
+                .args([
+                    "--getopenfilename",
+                    start_dir,
+                    "*.iso *.ISO|Imagen ISO de Encarta (*.iso)",
+                    "--title",
+                    "Seleccionar archivo ISO de Mi Primera Encarta",
+                ])
+                .output()
+        } else {
+            Command::new("zenity")
+                .args([
+                    "--file-selection",
+                    "--title=Seleccionar archivo ISO de Mi Primera Encarta",
+                    &format!("--filename={}/", start_dir.trim_end_matches('/')),
+                    "--file-filter=Imágenes ISO (*.iso) | *.iso *.ISO",
+                ])
+                .output()
+        };
+
+        if let Ok(out) = output {
+            if out.status.success() {
+                let selected = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return Ok(if selected.is_empty() { None } else { Some(selected) });
+            } else {
+                // El usuario canceló el selector nativo
+                return Ok(None);
+            }
+        }
+    }
+
+    Err("No se detectó 'kdialog' ni 'zenity' en el sistema. Escribe la ruta del archivo .iso manualmente.".to_string())
+}
+
+/// Abre el selector gráfico nativo de archivos ISO (kdialog en KDE / zenity en GTK)
+#[tauri::command]
+pub fn pick_iso_file() -> Result<Option<String>, String> {
+    let start_dir = dirs::home_dir()
+        .map(|h| {
+            let dl = h.join("Descargas");
+            if dl.is_dir() {
+                dl
+            } else {
+                h
+            }
+        })
+        .unwrap_or_else(|| std::path::PathBuf::from("/"))
+        .to_string_lossy()
+        .to_string();
+
+    run_native_iso_picker(&start_dir)
+}
+
+fn inspect_iso(iso_path: &std::path::Path) -> Result<IsoValidation, String> {
+    if !iso_path.is_file() {
+        return Ok(IsoValidation {
+            valid: false,
+            message: format!("No existe el archivo: {}", iso_path.display()),
+            found_contkdc: false,
+            found_msencdat: false,
+            size_mb: 0,
+        });
+    }
+
+    let size_bytes = std::fs::metadata(iso_path).map(|m| m.len()).unwrap_or(0);
+    let size_mb = size_bytes / (1024 * 1024);
+
+    let out = Command::new("7z")
+        .arg("l")
+        .arg("--")
+        .arg(iso_path)
+        .output()
+        .map_err(|_| "No se pudo ejecutar '7z'. Instala p7zip para inspeccionar archivos ISO.".to_string())?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Ok(IsoValidation {
+            valid: false,
+            message: format!("El archivo no es una imagen ISO válida ({}).", stderr),
+            found_contkdc: false,
+            found_msencdat: false,
+            size_mb,
+        });
+    }
+
+    let listing = String::from_utf8_lossy(&out.stdout)
+        .replace('\\', "/")
+        .to_uppercase();
+    let found_contkdc = listing.contains("EE/KIDS/CONTKDC.AKC");
+    let found_msencdat = listing.contains("MSENCDAT.DLL");
+    let valid = found_contkdc && found_msencdat;
+
+    let message = if valid {
+        format!(
+            "ISO válida de Mi Primera Encarta ({} MB): EE/KIDS/CONTKDC.AKC y MSENCDAT.DLL detectados.",
+            size_mb
+        )
+    } else {
+        format!(
+            "Imagen ISO incompleta ({} MB): falta {}.",
+            size_mb,
+            if !found_contkdc && !found_msencdat {
+                "EE/KIDS/CONTKDC.AKC y MSENCDAT.DLL"
+            } else if !found_contkdc {
+                "EE/KIDS/CONTKDC.AKC"
+            } else {
+                "MSENCDAT.DLL"
+            }
+        )
+    };
+
+    Ok(IsoValidation {
+        valid,
+        message,
+        found_contkdc,
+        found_msencdat,
+        size_mb,
+    })
+}
+
+/// Valida que la imagen ISO seleccionada contenga EE/KIDS/CONTKDC.AKC y MSENCDAT.DLL
+#[tauri::command]
+pub fn validate_iso_file(iso_path: String) -> Result<IsoValidation, String> {
+    let trimmed = iso_path.trim();
+    if trimmed.is_empty() {
+        return Err("Ingresa o selecciona la ruta de un archivo .iso.".to_string());
+    }
+    inspect_iso(std::path::Path::new(trimmed))
+}
+
+/// Ejecuta scripts/extract_and_convert.py en segundo plano emitiendo progreso vía eventos Tauri
+#[tauri::command]
+pub fn start_iso_import(
+    iso_path: String,
+    app: tauri::AppHandle,
+    state: State<AppState>,
+) -> Result<(), String> {
+    {
+        let pid_guard = state.importer_pid.lock().map_err(|e| e.to_string())?;
+        if pid_guard.is_some() {
+            return Err("Ya hay una importación de ISO en curso.".to_string());
+        }
+    }
+
+    let iso = std::path::PathBuf::from(iso_path.trim());
+    let validation = inspect_iso(&iso)?;
+    if !validation.valid {
+        return Err(validation.message);
+    }
+
+    let script_path = resolve_extractor_script()?;
+    let data_dir = state.data_dir.clone();
+    let packs_dir = state.packs_dir.clone();
+    let build_dir = data_dir.join("build_tmp");
+
+    let mut child = Command::new("python3")
+        .arg("-u")
+        .arg(&script_path)
+        .arg("--iso")
+        .arg(&iso)
+        .arg("--output-dir")
+        .arg(&data_dir)
+        .arg("--build-dir")
+        .arg(&build_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Error iniciando python3: {}", e))?;
+
+    let child_pid = child.id();
+    {
+        let mut pid_guard = state.importer_pid.lock().map_err(|e| e.to_string())?;
+        *pid_guard = Some(child_pid);
+    }
+
+    let pid_slot = Arc::clone(&state.importer_pid);
+    let app_handle = app.clone();
+
+    std::thread::spawn(move || {
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+
+        let err_handle = std::thread::spawn(move || {
+            let mut collected = Vec::new();
+            if let Some(se) = stderr {
+                for line in BufReader::new(se).lines().map_while(Result::ok) {
+                    if !line.trim().is_empty() {
+                        collected.push(line);
+                    }
+                }
+            }
+            collected
+        });
+
+        let _ = app_handle.emit(
+            "iso-import-progress",
+            IsoProgressPayload {
+                percent: Some(2),
+                stage: Some("Iniciando asistente de importación ISO...".to_string()),
+                log_line: Some(format!("Ejecutando extractor sobre {}", iso.display())),
+                finished: false,
+                success: false,
+                error: None,
+            },
+        );
+
+        if let Some(so) = stdout {
+            for line in BufReader::new(so).lines().map_while(Result::ok) {
+                if let Some(rest) = line.strip_prefix("PROGRESS:") {
+                    if let Some((pct_str, stage_str)) = rest.split_once(':') {
+                        if let Ok(pct) = pct_str.trim().parse::<u32>() {
+                            let _ = app_handle.emit(
+                                "iso-import-progress",
+                                IsoProgressPayload {
+                                    percent: Some(pct),
+                                    stage: Some(stage_str.trim().to_string()),
+                                    log_line: None,
+                                    finished: false,
+                                    success: false,
+                                    error: None,
+                                },
+                            );
+                            continue;
+                        }
+                    }
+                }
+                if !line.trim().is_empty() {
+                    let _ = app_handle.emit(
+                        "iso-import-progress",
+                        IsoProgressPayload {
+                            percent: None,
+                            stage: None,
+                            log_line: Some(line),
+                            finished: false,
+                            success: false,
+                            error: None,
+                        },
+                    );
+                }
+            }
+        }
+
+        let status = child.wait();
+        let stderr_lines = err_handle.join().unwrap_or_default();
+
+        if let Ok(mut guard) = pid_slot.lock() {
+            *guard = None;
+        }
+
+        match status {
+            Ok(exit) if exit.success() => {
+                let st = app_handle.state::<AppState>();
+                if let Ok(conn) = st.db.lock() {
+                    let _ = ensure_multi_pack_schema(&conn, &packs_dir);
+                }
+                let _ = app_handle.emit(
+                    "iso-import-progress",
+                    IsoProgressPayload {
+                        percent: Some(100),
+                        stage: Some("Importación completada con éxito".to_string()),
+                        log_line: Some("Paquete clásico indexado en catalog.db.".to_string()),
+                        finished: true,
+                        success: true,
+                        error: None,
+                    },
+                );
+            }
+            Ok(exit) => {
+                let tail_err = if stderr_lines.is_empty() {
+                    format!("El proceso finalizó con código {:?}", exit.code())
+                } else {
+                    stderr_lines
+                        .into_iter()
+                        .rev()
+                        .take(4)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                let _ = app_handle.emit(
+                    "iso-import-progress",
+                    IsoProgressPayload {
+                        percent: None,
+                        stage: Some("Importación detenida o fallida".to_string()),
+                        log_line: Some(tail_err.clone()),
+                        finished: true,
+                        success: false,
+                        error: Some(tail_err),
+                    },
+                );
+            }
+            Err(e) => {
+                let msg = format!("Error esperando proceso extractor: {}", e);
+                let _ = app_handle.emit(
+                    "iso-import-progress",
+                    IsoProgressPayload {
+                        percent: None,
+                        stage: Some("Error de ejecución".to_string()),
+                        log_line: Some(msg.clone()),
+                        finished: true,
+                        success: false,
+                        error: Some(msg),
+                    },
+                );
+            }
+        }
+    });
+
+    Ok(())
+}
+
+/// Cancela la importación de ISO en curso enviando SIGTERM al proceso hijo
+#[tauri::command]
+pub fn cancel_iso_import(state: State<AppState>) -> Result<bool, String> {
+    let mut guard = state.importer_pid.lock().map_err(|e| e.to_string())?;
+    if let Some(pid) = *guard {
+        let _ = Command::new("kill")
+            .arg("-TERM")
+            .arg(pid.to_string())
+            .status();
+        *guard = None;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
 }
 
 

@@ -127,3 +127,23 @@ pub struct MinigameItem {
     pub related_article_id: Option<String>,
     pub related_article_title: Option<String>,
 }
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SetupStatus {
+    pub db_exists: bool,
+    pub has_any_pack: bool,
+    pub has_classic_pack: bool,
+    pub active_packs: Vec<String>,
+    pub total_articles: i64,
+    pub default_output_dir: String,
+    pub suggested_iso_path: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct IsoValidation {
+    pub valid: bool,
+    pub message: String,
+    pub found_contkdc: bool,
+    pub found_msencdat: bool,
+    pub size_mb: u64,
+}

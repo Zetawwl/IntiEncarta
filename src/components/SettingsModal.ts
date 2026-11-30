@@ -1,6 +1,13 @@
 // src/components/SettingsModal.ts — Modal de Configuración de IntiEncarta
 import { api, type AppInfo, type PackInfo } from "../api";
+import { router } from "../router";
 import { clearHomeCategoriesCache } from "../views/HomeView";
+import {
+  UI_SCALE_OPTIONS,
+  loadPreferences,
+  onPreferencesChange,
+  savePreferences,
+} from "../utils/preferences";
 
 interface LanguageOption {
   code: string;
@@ -17,6 +24,7 @@ const LANG_STORAGE_KEY = "inti_encarta_language";
 const UPDATE_MANIFEST_URL: string | null = null;
 
 let escListener: ((e: KeyboardEvent) => void) | null = null;
+let unsubModalPrefs: (() => void) | null = null;
 let cachedAppInfo: AppInfo | null = null;
 
 function esc(s: string): string {
@@ -76,11 +84,16 @@ export function closeSettingsModal(): void {
     window.removeEventListener("keydown", escListener);
     escListener = null;
   }
+  if (unsubModalPrefs) {
+    unsubModalPrefs();
+    unsubModalPrefs = null;
+  }
 }
 
 export async function openSettingsModal(): Promise<void> {
   const root = ensureModalRoot();
-  const currentLang = getSavedLanguage();
+  const prefs = loadPreferences();
+  const currentLang = prefs.language || getSavedLanguage();
 
   root.innerHTML = `
     <div class="settings-modal-backdrop" id="settings-backdrop"></div>
@@ -118,7 +131,54 @@ export async function openSettingsModal(): Promise<void> {
           </p>
         </div>
 
-        <!-- 2. Información de versión -->
+        <!-- 2. Audio y Volumen independiente -->
+        <div class="settings-section">
+          <div class="settings-section-head">
+            <h3>🔊 Audio y volumen independiente</h3>
+            <button type="button" class="settings-mute-pill ${prefs.muted ? "is-muted" : ""}" id="settings-btn-mute">
+              ${prefs.muted ? "🔇 Sonido silenciado" : "🔊 Silenciar todo"}
+            </button>
+          </div>
+          <div class="settings-volume-list">
+            <label class="settings-volume-row">
+              <div class="settings-volume-label-row">
+                <span>🎬 Multimedia / Artículos (videos WebM y audios OGG)</span>
+                <strong id="settings-media-vol-val">${prefs.muted ? "Silencio" : `${Math.round(prefs.mediaVolume * 100)}%`}</strong>
+              </div>
+              <input type="range" id="settings-media-vol-range" min="0" max="100" step="1" value="${Math.round(prefs.mediaVolume * 100)}" />
+            </label>
+            <label class="settings-volume-row">
+              <div class="settings-volume-label-row">
+                <span>🎮 Juegos y Actividades (Minijuegos y Ruffle Flash)</span>
+                <strong id="settings-games-vol-val">${prefs.muted ? "Silencio" : `${Math.round(prefs.gamesVolume * 100)}%`}</strong>
+              </div>
+              <input type="range" id="settings-games-vol-range" min="0" max="100" step="1" value="${Math.round(prefs.gamesVolume * 100)}" />
+            </label>
+          </div>
+        </div>
+
+        <!-- 3. Escala de interfaz (HiDPI / Zoom) -->
+        <div class="settings-section">
+          <div class="settings-section-head">
+            <h3>🖥️ Escala de interfaz (HiDPI / Zoom)</h3>
+            <span class="settings-pill-badge settings-pill-version" id="settings-scale-badge">${Math.round(prefs.uiScale * 100)}%</span>
+          </div>
+          <div class="settings-scale-pills" id="settings-scale-pills">
+            ${UI_SCALE_OPTIONS.map(
+              (sc) => `
+              <button type="button"
+                      class="settings-scale-btn ${Math.abs(prefs.uiScale - sc) < 0.01 ? "active" : ""}"
+                      data-scale="${sc}">
+                ${Math.round(sc * 100)}%
+              </button>`
+            ).join("")}
+          </div>
+          <p class="settings-help-text">
+            También puedes ajustar en cualquier momento con los atajos <code>Ctrl + +</code>, <code>Ctrl + -</code> y <code>Ctrl + 0</code>.
+          </p>
+        </div>
+
+        <!-- 4. Información de versión -->
         <div class="settings-section">
           <div class="settings-section-head">
             <h3>ℹ️ Información de versión</h3>
@@ -136,7 +196,7 @@ export async function openSettingsModal(): Promise<void> {
           </div>
         </div>
 
-        <!-- 3. Paquetes educativos instalados -->
+        <!-- 5. Paquetes educativos instalados -->
         <div class="settings-section">
           <div class="settings-section-head">
             <h3>📚 Paquetes educativos instalados</h3>
@@ -145,9 +205,14 @@ export async function openSettingsModal(): Promise<void> {
           <div class="settings-packs-list" id="settings-packs-list">
             <p class="settings-help-text">Buscando paquetes en ~/.local/share/inti-encarta/packs/...</p>
           </div>
+          <div class="settings-iso-reimport-bar">
+            <button type="button" class="settings-iso-wizard-btn" id="btn-open-iso-wizard">
+              💿 Importar ISO clásica / Reinstalar paquete base
+            </button>
+          </div>
         </div>
 
-        <!-- 4. Actualizaciones -->
+        <!-- 6. Actualizaciones -->
         <div class="settings-section">
           <div class="settings-section-head">
             <h3>🔄 Actualizaciones</h3>
@@ -184,6 +249,63 @@ export async function openSettingsModal(): Promise<void> {
   const langSelect = document.getElementById("settings-language-select") as HTMLSelectElement | null;
   langSelect?.addEventListener("change", () => {
     saveLanguage(langSelect.value);
+    savePreferences({ language: langSelect.value });
+  });
+
+  // Controles de audio y escala HiDPI sincronizados con barra rápida
+  const muteBtn = document.getElementById("settings-btn-mute");
+  const mediaVolRange = document.getElementById("settings-media-vol-range") as HTMLInputElement | null;
+  const gamesVolRange = document.getElementById("settings-games-vol-range") as HTMLInputElement | null;
+  const mediaVolVal = document.getElementById("settings-media-vol-val");
+  const gamesVolVal = document.getElementById("settings-games-vol-val");
+  const scaleBadge = document.getElementById("settings-scale-badge");
+  const scaleBtns = root.querySelectorAll<HTMLButtonElement>(".settings-scale-btn");
+
+  const syncModalPrefsUi = () => {
+    const p = loadPreferences();
+    const mPct = Math.round(p.mediaVolume * 100);
+    const gPct = Math.round(p.gamesVolume * 100);
+    if (mediaVolRange) mediaVolRange.value = String(mPct);
+    if (gamesVolRange) gamesVolRange.value = String(gPct);
+    if (mediaVolVal) mediaVolVal.textContent = p.muted ? "Silencio" : `${mPct}%`;
+    if (gamesVolVal) gamesVolVal.textContent = p.muted ? "Silencio" : `${gPct}%`;
+    if (muteBtn) {
+      muteBtn.textContent = p.muted ? "🔇 Sonido silenciado" : "🔊 Silenciar todo";
+      muteBtn.classList.toggle("is-muted", p.muted);
+    }
+    if (scaleBadge) scaleBadge.textContent = `${Math.round(p.uiScale * 100)}%`;
+    scaleBtns.forEach((b) => {
+      const val = parseFloat(b.dataset.scale || "1");
+      b.classList.toggle("active", Math.abs(val - p.uiScale) < 0.01);
+    });
+  };
+
+  if (unsubModalPrefs) unsubModalPrefs();
+  unsubModalPrefs = onPreferencesChange(syncModalPrefsUi);
+
+  muteBtn?.addEventListener("click", () => {
+    const cur = loadPreferences();
+    savePreferences({ muted: !cur.muted });
+  });
+
+  mediaVolRange?.addEventListener("input", () => {
+    savePreferences({ mediaVolume: parseInt(mediaVolRange.value, 10) / 100, muted: false });
+  });
+
+  gamesVolRange?.addEventListener("input", () => {
+    savePreferences({ gamesVolume: parseInt(gamesVolRange.value, 10) / 100, muted: false });
+  });
+
+  scaleBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sc = parseFloat(btn.dataset.scale || "1");
+      savePreferences({ uiScale: sc });
+    });
+  });
+
+  document.getElementById("btn-open-iso-wizard")?.addEventListener("click", () => {
+    closeSettingsModal();
+    router.navigate("#/setup");
   });
 
   // Cargar información real y paquetes instalados desde Rust/Tauri
