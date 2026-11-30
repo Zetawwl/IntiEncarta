@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.intiencarta.app</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>IntiEncarta</name>
+  <summary>Enciclopedia interactiva offline y modular nativa para Linux</summary>
+  <description>
+    <p>
+      IntiEncarta es una reimplementación nativa de código abierto en Linux de enciclopedias
+      educativas clásicas infantiles. Funciona sin conexión usando SQLite FTS5, formatos multimedia
+      abiertos (WebP, OGG Vorbis, WebM) y emulación WebAssembly mediante Ruffle para actividades
+      interactivas.
+    </p>
+    <p>
+      Incluye paquetes de expansión modernos libres de derechos (programación, robótica, astronomía
+      actual y ecología), un constructor de paquetes Markdown (Pack Builder) y un asistente gráfico
+      para importar recursos clásicos desde una imagen ISO proporcionada por el usuario.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.intiencarta.app.desktop</launchable>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Portada principal con mundos temáticos y búsqueda instantánea FTS5</caption>
+    </screenshot>
+  </screenshots>
+  <categories>
+    <category>Education</category>
+    <category>Science</category>
+    <category>KidsGame</category>
+  </categories>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.1.0" date="2026-11-29">
+      <description>
+        <p>Versión inicial 0.1.0: motor Tauri v2 completo, Ruffle WASM, Pack Builder multipaquete, paquete de ciencia moderna y asistente de importación ISO.</p>
+      </description>
+    </release>
+  </releases>
+</component>

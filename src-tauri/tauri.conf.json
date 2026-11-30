@@ -37,12 +37,25 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["appimage"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "resources": {
+      "../scripts/extract_and_convert.py": "scripts/extract_and_convert.py",
+      "../scripts/decompress_akc.c": "scripts/decompress_akc.c",
+      "../scripts/pack_builder.py": "scripts/pack_builder.py",
+      "../content_sources/01_expansion_ciencia_moderna": "content_sources/01_expansion_ciencia_moderna"
+    },
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      }
+    }
   }
 }

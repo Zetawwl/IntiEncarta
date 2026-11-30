@@ -103,9 +103,10 @@
 1. [x] Integrar el script de la Fase 1 en una pantalla de bienvenida gráfica ("Selecciona tu ISO para comenzar") (`SetupWizardView.ts`, comandos Rust sin crates externos `check_setup_status`, `pick_iso_file`, `validate_iso_file`, `start_iso_import`, `cancel_iso_import`).
 2. [x] Añadir barra de progreso en tiempo real (`PROGRESS:<pct>:<etapa>` + eventos `iso-import-progress`), escalado HiDPI (`90%–125%` + atajos `Ctrl + +`/`-`/`0`) y controles de volumen independientes (`Multimedia / Artículos` vs `Juegos y Actividades` + `Mute`).
 
-### Fase 7: Empaquetado y Distribución en Linux [SIGUIENTE]
-1. Generar **AppImage** autocontenido.
-2. Crear manifiesto **Flatpak** y **`PKGBUILD`** para Arch Linux (AUR).
+### Fase 7: Empaquetado y Distribución en Linux [COMPLETADA]
+1. [x] Generar juego completo de iconos oficiales de **IntiEncarta** en `src-tauri/icons/` (`32x32.png`, `64x64.png`, `128x128.png`, `128x128@2x.png`, `icon.png`, `icon.ico`, `icon.icns`) y `packaging/inti-encarta.svg`, configurando `bundle.resources` y resolución de rutas dev/instalado (`resource_dir()` y `/usr/share/inti-encarta/`) en Rust.
+2. [x] Generar receta de **AppImage** autocontenido (`packaging/appimage/build_appimage.sh` + `tauri.conf.json` con `NO_STRIP=true`).
+3. [x] Crear manifiesto **Flatpak** (`packaging/flatpak/org.intiencarta.app.yml`), metadatos `.desktop`/`metainfo.xml`, **`PKGBUILD`** para Arch Linux / CachyOS (`packaging/arch/PKGBUILD`) y documentación `README.md`.
 
 ---
 
@@ -118,6 +119,7 @@
 - **Fase 4 — Recreación y Reproducción de Minijuegos y Actividades Interactivas: CERRADA Y COMPLETADA (100%).**
 - **Fase 5 — Herramientas de Creación y Expansión Educativa: CERRADA Y COMPLETADA (100%).**
 - **Fase 6 — Asistente de Instalación (ISO Importer) y Pulido UX: CERRADA Y COMPLETADA (100%).**
+- **Fase 7 — Empaquetado y Distribución en Linux (`v0.1.0`): CERRADA Y COMPLETADA (100%).**
 
 ### Métricas Oficiales de la Extracción Completa (`~/.local/share/inti-encarta/`)
 - **Artículos:** 749 artículos completos (100% de Mi Primera Encarta) en JSON y HTML5 semántico limpio (`packs/00_encarta_clasico/articles/*.json`).
@@ -209,10 +211,13 @@
    14. **Asistente Gráfico ISO Importer y Pulido UX (Cierre Fase 6):**
       - **Asistente de bienvenida e importación ISO (`SetupWizardView.ts`, `lib.rs`, `commands.rs`, `extract_and_convert.py`, `router.ts`, `main.ts`):** Detección automática al arranque (`check_setup_status`, inicialización segura cuando no existe `catalog.db`, permitiendo continuar sin ISO si existen paquetes libres o abrir manualmente `#/setup` desde Configuración); selector nativo de escritorio (`pick_iso_file` vía `kdialog` / `zenity` con respaldo manual), validación estructural ISO (`EE/KIDS/CONTKDC.AKC` y `MSENCDAT.DLL`) mediante `7z l`, y ejecución en segundo plano transmitiendo `PROGRESS:<pct>:<etapa>` por eventos Tauri `iso-import-progress` con barra de progreso animada, logs en vivo y cancelación (`cancel_iso_import`), preservando intactos los demás paquetes multipaquete en `catalog.db`.
       - **Controles de volumen independientes y escala HiDPI (`preferences.ts`, `NavBar.ts`, `SettingsModal.ts`, `MinigamePlayerModal.ts`, `style.css`):** Botón rápido de volumen en `NavBar` con popover desplegable y sliders sincronizados en Configuración para **Multimedia / Artículos**, **Juegos y Actividades** (WebAudio + Blob + `<ruffle-player>`) y **Silenciar todo** persistentes en `localStorage`; escala de interfaz HiDPI (`90%`, `100%`, `110%`, `125%`) más atajos `Ctrl + +`, `Ctrl + -` y `Ctrl + 0`.
+   15. **Empaquetado, Distribución Linux y Cierre v0.1.0 (Cierre Fase 7):**
+      - **Iconos y recursos empaquetados (`packaging/inti-encarta.svg`, `src-tauri/icons/*`, `tauri.conf.json`, `commands.rs`, `lib.rs`):** Juego completo de iconos oficiales generado desde SVG propio con `npx tauri icon`, `bundle.resources` configurado para scripts y `content_sources/01_expansion_ciencia_moderna`, más resolución unificada de rutas dev/instaladas (`resolve_bundled_path`) y arranque automático en limpio (`bootstrap_default_pack`).
+      - **Recetas Linux (`packaging/arch/PKGBUILD`, `packaging/appimage/build_appimage.sh`, `packaging/flatpak/org.intiencarta.app.yml`, `packaging/inti-encarta.desktop`, `packaging/org.intiencarta.app.metainfo.xml`):** Soporte reproducible para Arch Linux/CachyOS (`makepkg -si`), AppImage (`NO_STRIP=true`), Flatpak (`org.gnome.Platform` 47) e integración desktop/AppStream.
+      - **Documentación (`README.md`):** Guía completa en español de compilación, empaquetado, importación ISO y creación de paquetes modulares.
 
 ### Bloqueos activos
-- Ninguno. Las Fases 1, 2, 3, 4, 5 y 6 están concluidas con éxito total (100%).
-- **Siguiente paso:** Iniciar Fase 7 final (empaquetado y distribución en Linux: AppImage, Flatpak y PKGBUILD AUR).
+- Ninguno. **Todas las Fases (1 a 7) del plan v0.1.0 están cerradas y completadas al 100%.**
 
 ---
 

@@ -1,0 +1,102 @@
+# Maintainer: IntiEncarta Project <https://github.com/intiencarta/inti-encarta>
+pkgname=inti-encarta
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Enciclopedia interactiva modular y offline nativa para Linux (Tauri v2 + Rust + Ruffle WASM)"
+arch=('x86_64')
+url="https://github.com/intiencarta/inti-encarta"
+license=('GPL-3.0-or-later')
+depends=(
+  'webkit2gtk-4.1'
+  'gtk3'
+  'libsoup3'
+  'sqlite'
+  'ffmpeg'
+  '7zip'
+  'libmspack'
+  'gcc'
+  'python'
+)
+makedepends=(
+  'rust'
+  'cargo'
+  'nodejs'
+  'npm'
+  'librsvg'
+  'imagemagick'
+)
+optdepends=(
+  'zenity: selector gráfico nativo de archivos ISO en GTK'
+  'kdialog: selector gráfico nativo de archivos ISO en KDE Plasma'
+  'espeak-ng: generación opcional de narraciones TTS en Pack Builder'
+  'lib32-glibc: compilación 32-bit del descompresor .AKC para importar ISOs clásicas'
+)
+options=('!lto')
+
+# Permite construir directamente desde el árbol local del proyecto con makepkg -si
+_srcroot="${PWD}/../.."
+
+prepare() {
+  mkdir -p "$srcdir/$pkgname-$pkgver"
+  if [ -f "$_srcroot/package.json" ] && [ -d "$_srcroot/src-tauri" ]; then
+    cp -a "$_srcroot/index.html" "$_srcroot/package.json" "$_srcroot/package-lock.json" \
+          "$_srcroot/tsconfig.json" "$_srcroot/vite.config.ts" \
+          "$_srcroot/src" "$_srcroot/scripts" "$_srcroot/content_sources" \
+          "$_srcroot/packaging" "$_srcroot/src-tauri" \
+          "$srcdir/$pkgname-$pkgver/"
+    rm -rf "$srcdir/$pkgname-$pkgver/src-tauri/target" "$srcdir/$pkgname-$pkgver/dist"
+  fi
+}
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+
+  # 1. Instalar dependencias Node si faltan y sincronizar Ruffle WASM en public/ruffle/
+  if [ ! -d node_modules ]; then
+    npm ci
+  fi
+  npm run build
+
+  # 2. Precompilar el paquete educativo libre 01_expansion_ciencia_moderna para despliegue inmediato
+  rm -rf "$srcdir/precompiled_data"
+  mkdir -p "$srcdir/precompiled_data"
+  python3 scripts/pack_builder.py content_sources/01_expansion_ciencia_moderna \
+    --output-dir "$srcdir/precompiled_data"
+
+  # 3. Compilar binario nativo Rust en modo release
+  export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+  cargo build --release --manifest-path src-tauri/Cargo.toml
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+
+  # Binario principal
+  install -Dm755 src-tauri/target/release/inti-encarta "$pkgdir/usr/bin/inti-encarta"
+
+  # Integración de escritorio e AppStream
+  install -Dm644 packaging/inti-encarta.desktop "$pkgdir/usr/share/applications/org.intiencarta.app.desktop"
+  install -Dm644 packaging/org.intiencarta.app.metainfo.xml "$pkgdir/usr/share/metainfo/org.intiencarta.app.metainfo.xml"
+
+  # Iconos hicolor y SVG escalable
+  install -Dm644 packaging/inti-encarta.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/inti-encarta.svg"
+  install -Dm644 src-tauri/icons/32x32.png "$pkgdir/usr/share/icons/hicolor/32x32/apps/inti-encarta.png"
+  install -Dm644 src-tauri/icons/64x64.png "$pkgdir/usr/share/icons/hicolor/64x64/apps/inti-encarta.png"
+  install -Dm644 src-tauri/icons/128x128.png "$pkgdir/usr/share/icons/hicolor/128x128/apps/inti-encarta.png"
+  install -Dm644 src-tauri/icons/128x128@2x.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/inti-encarta.png"
+  install -Dm644 src-tauri/icons/icon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/inti-encarta.png"
+
+  # Scripts auxiliares (ISO Importer + Pack Builder)
+  install -Dm755 scripts/extract_and_convert.py "$pkgdir/usr/share/inti-encarta/scripts/extract_and_convert.py"
+  install -Dm644 scripts/decompress_akc.c "$pkgdir/usr/share/inti-encarta/scripts/decompress_akc.c"
+  install -Dm755 scripts/pack_builder.py "$pkgdir/usr/share/inti-encarta/scripts/pack_builder.py"
+
+  # Paquete educativo libre precompilado (01_expansion_ciencia_moderna) y fuentes Markdown
+  install -dm755 "$pkgdir/usr/share/inti-encarta/packs/01_expansion_ciencia_moderna"
+  cp -a "$srcdir/precompiled_data/packs/01_expansion_ciencia_moderna/"* \
+    "$pkgdir/usr/share/inti-encarta/packs/01_expansion_ciencia_moderna/"
+
+  install -dm755 "$pkgdir/usr/share/inti-encarta/content_sources/01_expansion_ciencia_moderna"
+  cp -a content_sources/01_expansion_ciencia_moderna/* \
+    "$pkgdir/usr/share/inti-encarta/content_sources/01_expansion_ciencia_moderna/"
+}

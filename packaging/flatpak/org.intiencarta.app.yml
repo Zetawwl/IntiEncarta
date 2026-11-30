@@ -1,0 +1,55 @@
+app-id: org.intiencarta.app
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node20
+command: inti-encarta
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=pulseaudio
+  - --filesystem=xdg-data/inti-encarta:create
+  - --talk-name=org.freedesktop.portal.Desktop
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node20/bin
+  env:
+    CARGO_HOME: /run/build/inti-encarta/cargo
+
+modules:
+  - name: p7zip
+    no-autogen: true
+    make-args:
+      - 7z
+      - all3
+    make-install-args:
+      - DEST_HOME=/app
+    sources:
+      - type: git
+        url: https://github.com/p7zip-project/p7zip.git
+        tag: v17.05
+
+  - name: inti-encarta
+    buildsystem: simple
+    build-commands:
+      - npm run build
+      - cargo build --release --manifest-path src-tauri/Cargo.toml
+      - install -Dm755 src-tauri/target/release/inti-encarta /app/bin/inti-encarta
+      - install -Dm644 packaging/inti-encarta.desktop /app/share/applications/org.intiencarta.app.desktop
+      - install -Dm644 packaging/org.intiencarta.app.metainfo.xml /app/share/metainfo/org.intiencarta.app.metainfo.xml
+      - install -Dm644 packaging/inti-encarta.svg /app/share/icons/hicolor/scalable/apps/inti-encarta.svg
+      - install -Dm644 src-tauri/icons/128x128.png /app/share/icons/hicolor/128x128/apps/inti-encarta.png
+      - install -Dm644 src-tauri/icons/icon.png /app/share/icons/hicolor/512x512/apps/inti-encarta.png
+      - install -Dm755 scripts/extract_and_convert.py /app/share/inti-encarta/scripts/extract_and_convert.py
+      - install -Dm644 scripts/decompress_akc.c /app/share/inti-encarta/scripts/decompress_akc.c
+      - install -Dm755 scripts/pack_builder.py /app/share/inti-encarta/scripts/pack_builder.py
+      - mkdir -p /app/share/inti-encarta/content_sources/01_expansion_ciencia_moderna
+      - cp -r content_sources/01_expansion_ciencia_moderna/* /app/share/inti-encarta/content_sources/01_expansion_ciencia_moderna/
+    sources:
+      - type: dir
+        path: ../..

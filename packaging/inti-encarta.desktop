@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=IntiEncarta
+GenericName=Enciclopedia Educativa Infantil
+Comment=Enciclopedia interactiva offline nativa en Linux con artículos, multimedia y minijuegos
+Exec=inti-encarta %U
+Icon=inti-encarta
+Terminal=false
+Type=Application
+Categories=Education;Science;KidsGame;
+Keywords=enciclopedia;educacion;encarta;ciencia;historia;minijuegos;
+StartupNotify=true
+StartupWMClass=inti-encarta

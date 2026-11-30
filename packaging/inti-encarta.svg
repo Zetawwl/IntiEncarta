@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="badge-bg" x1="12%" y1="6%" x2="88%" y2="94%">
+      <stop offset="0%" stop-color="#fff8d6"/>
+      <stop offset="35%" stop-color="#ffd54f"/>
+      <stop offset="72%" stop-color="#ff9800"/>
+      <stop offset="100%" stop-color="#e65100"/>
+    </linearGradient>
+    <linearGradient id="badge-border" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#a8f000"/>
+      <stop offset="55%" stop-color="#76c800"/>
+      <stop offset="100%" stop-color="#2e7d32"/>
+    </linearGradient>
+    <radialGradient id="sun-core" cx="42%" cy="38%" r="60%">
+      <stop offset="0%" stop-color="#fffde7"/>
+      <stop offset="38%" stop-color="#ffe082"/>
+      <stop offset="75%" stop-color="#ff9100"/>
+      <stop offset="100%" stop-color="#d84315"/>
+    </radialGradient>
+    <linearGradient id="ray-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fff176"/>
+      <stop offset="100%" stop-color="#ef6c00"/>
+    </linearGradient>
+    <linearGradient id="leaf-back" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#e7ff99"/>
+      <stop offset="45%" stop-color="#8ee000"/>
+      <stop offset="100%" stop-color="#388e3c"/>
+    </linearGradient>
+    <linearGradient id="leaf-mid" x1="10%" y1="10%" x2="90%" y2="95%">
+      <stop offset="0%" stop-color="#c6ff4d"/>
+      <stop offset="55%" stop-color="#64c800"/>
+      <stop offset="100%" stop-color="#1b5e20"/>
+    </linearGradient>
+    <linearGradient id="leaf-front" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#f1ffb3"/>
+      <stop offset="45%" stop-color="#76d800"/>
+      <stop offset="100%" stop-color="#2e7d32"/>
+    </linearGradient>
+    <filter id="drop" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="rgba(0,0,0,0.32)"/>
+    </filter>
+  </defs>
+
+  <!-- Fondo redondeado oficial estilo IntiEncarta -->
+  <rect x="44" y="44" width="936" height="936" rx="210" fill="url(#badge-bg)" stroke="url(#badge-border)" stroke-width="38"/>
+  <path d="M 110 245 Q 512 110 914 245 L 914 195 Q 512 85 110 195 Z" fill="rgba(255,255,255,0.45)"/>
+
+  <!-- Sol Inti Radiante -->
+  <g transform="translate(385, 505)" filter="url(#drop)">
+    <g fill="url(#ray-grad)" stroke="#bf360c" stroke-width="5">
+      <polygon points="0,-290 28,-190 -28,-190"/>
+      <polygon points="0,-290 28,-190 -28,-190" transform="rotate(30)"/>
+      <polygon points="0,-290 28,-190 -28,-190" transform="rotate(60)"/>
+      <polygon points="0,-290 28,-190 -28,-190" transform="rotate(90)"/>
+      <polygon points="0,-290 28,-190 -28,-190" transform="rotate(120)"/>
+      <polygon points="0,-290 28,-190 -28,-190" transform="rotate(150)"/>
+      <polygon points="0,-290 28,-190 -28,-190" transform="rotate(180)"/>
+      <polygon points="0,-290 28,-190 -28,-190" transform="rotate(210)"/>
+      <polygon points="0,-290 28,-190 -28,-190" transform="rotate(240)"/>
+      <polygon points="0,-290 28,-190 -28,-190" transform="rotate(270)"/>
+      <polygon points="0,-290 28,-190 -28,-190" transform="rotate(300)"/>
+      <polygon points="0,-290 28,-190 -28,-190" transform="rotate(330)"/>
+    </g>
+    <circle cx="0" cy="0" r="175" fill="url(#sun-core)" stroke="#d84315" stroke-width="10"/>
+    <circle cx="0" cy="0" r="142" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="8"/>
+    <ellipse cx="-44" cy="-54" rx="74" ry="40" fill="rgba(255,255,255,0.45)" transform="rotate(-25 -44 -54)"/>
+  </g>
+
+  <!-- Trío de Hojas Verdes Brillantes -->
+  <g filter="url(#drop)">
+    <path d="M 480 755 C 390 615, 440 400, 565 335 C 655 460, 628 650, 480 755 Z"
+          fill="url(#leaf-back)" stroke="#2e7d32" stroke-width="10"/>
+    <path d="M 495 768 C 482 575, 595 320, 755 270 C 795 458, 680 688, 495 768 Z"
+          fill="url(#leaf-mid)" stroke="#1b5e20" stroke-width="10"/>
+    <path d="M 495 768 C 532 588, 705 408, 915 395 C 892 612, 720 780, 495 768 Z"
+          fill="url(#leaf-front)" stroke="#2e7d32" stroke-width="11"/>
+    <path d="M 544 678 C 570 552, 682 448, 842 435" fill="none" stroke="rgba(255,255,255,0.72)" stroke-width="14" stroke-linecap="round"/>
+  </g>
+</svg>

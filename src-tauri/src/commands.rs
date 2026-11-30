@@ -1342,24 +1342,206 @@ fn find_suggested_iso() -> String {
     String::new()
 }
 
-fn resolve_extractor_script() -> Result<std::path::PathBuf, String> {
-    let mut candidates = vec![
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../scripts/extract_and_convert.py"),
-        std::path::PathBuf::from("scripts/extract_and_convert.py"),
-    ];
+/// Localiza recursos o scripts tanto en modo desarrollo como en paquetes instalados (AppImage, /usr/share, Flatpak)
+pub fn resolve_bundled_path(app: Option<&tauri::AppHandle>, rel: &str) -> Option<std::path::PathBuf> {
+    let clean_rel = rel.trim_start_matches('/');
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+
+    if let Some(handle) = app {
+        if let Ok(res_dir) = handle.path().resource_dir() {
+            candidates.push(res_dir.join(clean_rel));
+            candidates.push(res_dir.join("_up_").join(clean_rel));
+        }
+    }
+
+    candidates.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join(clean_rel));
+    candidates.push(std::path::PathBuf::from(clean_rel));
+    candidates.push(std::path::PathBuf::from("/usr/share/inti-encarta").join(clean_rel));
+    candidates.push(std::path::PathBuf::from("/usr/local/share/inti-encarta").join(clean_rel));
+    candidates.push(std::path::PathBuf::from("/usr/lib/inti-encarta").join(clean_rel));
+    candidates.push(std::path::PathBuf::from("/app/share/inti-encarta").join(clean_rel));
+
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
-            candidates.push(parent.join("scripts/extract_and_convert.py"));
-            candidates.push(parent.join("../scripts/extract_and_convert.py"));
-            candidates.push(parent.join("../Resources/scripts/extract_and_convert.py"));
+            candidates.push(parent.join(clean_rel));
+            candidates.push(parent.join("..").join(clean_rel));
+            candidates.push(parent.join("../share/inti-encarta").join(clean_rel));
+            candidates.push(parent.join("../lib/inti-encarta").join(clean_rel));
+            candidates.push(parent.join("../Resources").join(clean_rel));
         }
     }
+
     for cand in candidates {
-        if cand.is_file() {
-            return Ok(std::fs::canonicalize(&cand).unwrap_or(cand));
+        if cand.exists() {
+            return Some(std::fs::canonicalize(&cand).unwrap_or(cand));
         }
     }
-    Err("No se encontró scripts/extract_and_convert.py en el proyecto.".to_string())
+    None
+}
+
+fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let to = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_recursive(&entry.path(), &to)?;
+        } else {
+            std::fs::copy(entry.path(), to)?;
+        }
+    }
+    Ok(())
+}
+
+fn index_compiled_pack_into_db(
+    conn: &Connection,
+    pack_dir: &std::path::Path,
+    pack_id: &str,
+) -> Result<(), String> {
+    let cats_path = pack_dir.join("categories.json");
+    if cats_path.is_file() {
+        if let Ok(raw) = std::fs::read_to_string(&cats_path) {
+            if let Ok(cats) = serde_json::from_str::<Vec<Value>>(&raw) {
+                for c in cats {
+                    let cid = c["id"].as_str().unwrap_or("");
+                    let title = c["title"].as_str().unwrap_or("");
+                    let wid = c["world_id"].as_str().unwrap_or("");
+                    let wname = c["world_name"].as_str().unwrap_or("");
+                    let cnt = c["article_count"].as_i64().unwrap_or(0);
+                    if !cid.is_empty() {
+                        let _ = conn.execute(
+                            "INSERT OR REPLACE INTO categories (id, title, world_id, world_name, article_count, pack_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                            params![cid, title, wid, wname, cnt, pack_id],
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    let articles_dir = pack_dir.join("articles");
+    if articles_dir.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(&articles_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) != Some("json") {
+                    continue;
+                }
+                let Ok(raw) = std::fs::read_to_string(&p) else { continue };
+                let Ok(a) = serde_json::from_str::<Value>(&raw) else { continue };
+                let aid = a["id"].as_str().unwrap_or("");
+                if aid.is_empty() {
+                    continue;
+                }
+                let title = a["title"].as_str().unwrap_or("");
+                let cid = a["category_id"].as_str().unwrap_or("");
+                let cname = a["category_name"].as_str().unwrap_or("");
+                let wid = a["world_id"].as_str().unwrap_or("");
+                let wname = a["world_name"].as_str().unwrap_or("");
+                let preview = a["preview"].as_str().unwrap_or("");
+                let plain = a["plain_text"].as_str().unwrap_or("");
+                let words = a["word_count"].as_i64().unwrap_or(0);
+                let rel_json = format!("packs/{}/articles/{}.json", pack_id, aid);
+
+                let mrefs = a["media_refs"].as_array().cloned().unwrap_or_default();
+                let has_img = mrefs.iter().any(|m| m["group"].as_str() == Some("image")) as i64;
+                let has_vid = mrefs.iter().any(|m| m["group"].as_str() == Some("video")) as i64;
+                let has_aud = mrefs.iter().any(|m| m["group"].as_str() == Some("audio")) as i64;
+
+                let _ = conn.execute(
+                    "DELETE FROM articles_fts WHERE id = ?1",
+                    params![aid],
+                );
+                let _ = conn.execute(
+                    "INSERT OR REPLACE INTO articles (id, title, category_id, category_name, world_id, world_name, preview, word_count, path, has_images, has_video, has_audio, pack_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                    params![aid, title, cid, cname, wid, wname, preview, words, rel_json, has_img, has_vid, has_aud, pack_id],
+                );
+                let _ = conn.execute(
+                    "INSERT INTO articles_fts (id, title, preview, content) VALUES (?1, ?2, ?3, ?4)",
+                    params![aid, title, preview, plain],
+                );
+                for m in mrefs {
+                    let mid = m["id"].as_str().unwrap_or("");
+                    if mid.is_empty() {
+                        continue;
+                    }
+                    let mtype = m["group"].as_str().unwrap_or("image");
+                    let mtitle = m["title"].as_str().unwrap_or("");
+                    let mcap = m["caption"].as_str().unwrap_or("");
+                    let mcred = m["credit"].as_str().unwrap_or("");
+                    let mfile = m["file_path"].as_str().unwrap_or("");
+                    let mthumb = m["thumb_path"].as_str().unwrap_or("");
+                    let _ = conn.execute(
+                        "INSERT OR REPLACE INTO media (id, article_id, media_type, title, caption, credit, file_path, thumb_path, pack_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                        params![mid, aid, mtype, mtitle, mcap, mcred, mfile, mthumb, pack_id],
+                    );
+                }
+            }
+        }
+    }
+
+    let _ = conn.execute(
+        "INSERT OR IGNORE INTO pack_settings (pack_id, enabled) VALUES (?1, 1)",
+        params![pack_id],
+    );
+    Ok(())
+}
+
+/// Inicializa automáticamente el paquete libre incluido si el usuario arranca en limpio
+pub fn bootstrap_default_pack(
+    app: &tauri::AppHandle,
+    conn: &Connection,
+    data_dir: &std::path::Path,
+    packs_dir: &std::path::Path,
+) {
+    let default_pack_id = "01_expansion_ciencia_moderna";
+    let target_pack = packs_dir.join(default_pack_id);
+    if target_pack.join("manifest.json").is_file() {
+        return;
+    }
+
+    // 1. Si el paquete precompilado está empaquetado en /usr/share o resource_dir, copiarlo e indexarlo rápido
+    if let Some(prebuilt) = resolve_bundled_path(Some(app), &format!("packs/{}", default_pack_id)) {
+        if prebuilt.join("manifest.json").is_file() {
+            if copy_dir_recursive(&prebuilt, &target_pack).is_ok() {
+                if let Err(err) = index_compiled_pack_into_db(conn, &target_pack, default_pack_id) {
+                    log::warn!("No se pudo indexar paquete precompilado {}: {}", default_pack_id, err);
+                } else {
+                    log::info!("Paquete educativo base '{}' instalado automáticamente.", default_pack_id);
+                }
+            }
+            return;
+        }
+    }
+
+    // 2. En AppImage o árbol fuente con content_sources/, compilar con pack_builder.py si está disponible
+    if let (Some(builder), Some(src_dir)) = (
+        resolve_bundled_path(Some(app), "scripts/pack_builder.py"),
+        resolve_bundled_path(Some(app), &format!("content_sources/{}", default_pack_id)),
+    ) {
+        if src_dir.is_dir() {
+            let status = Command::new("python3")
+                .arg(&builder)
+                .arg(&src_dir)
+                .arg("--output-dir")
+                .arg(data_dir)
+                .arg("--no-verify")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            if status.map(|s| s.success()).unwrap_or(false) {
+                let _ = ensure_multi_pack_schema(conn, packs_dir);
+                log::info!("Paquete educativo '{}' compilado al inicio.", default_pack_id);
+            }
+        }
+    }
+}
+
+fn resolve_extractor_script(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    resolve_bundled_path(Some(app), "scripts/extract_and_convert.py").ok_or_else(|| {
+        "No se encontró scripts/extract_and_convert.py ni en el repositorio ni en el directorio de recursos.".to_string()
+    })
 }
 
 /// Comprueba si catalog.db y al menos un paquete educativo están disponibles al iniciar
@@ -1565,7 +1747,7 @@ pub fn start_iso_import(
         return Err(validation.message);
     }
 
-    let script_path = resolve_extractor_script()?;
+    let script_path = resolve_extractor_script(&app)?;
     let data_dir = state.data_dir.clone();
     let packs_dir = state.packs_dir.clone();
     let build_dir = data_dir.join("build_tmp");

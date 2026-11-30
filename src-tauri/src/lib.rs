@@ -186,6 +186,8 @@ pub fn run() {
             commands::ensure_multi_pack_schema(&conn, &packs_dir)
                 .expect("Error inicializando esquema de base de datos");
 
+            commands::bootstrap_default_pack(app.handle(), &conn, &data_dir, &packs_dir);
+
             app.manage(AppState {
                 db: Mutex::new(conn),
                 data_dir,
