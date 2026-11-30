@@ -1,10 +1,63 @@
-// src/components/MinigamePlayerModal.ts — Reproductor modal interactivo completo (.swf, .iax, .dcr)
+// src/components/MinigamePlayerModal.ts — Reproductor clásico integrado y motores nativos (.swf, .iax, .dcr)
 import { api, assetUrl, type MinigameItem } from "../api";
+import { router } from "../router";
 
 let activePlayerInstance: any = null;
+let extraPlayerInstances: any[] = [];
 let escHandler: ((e: KeyboardEvent) => void) | null = null;
 let audioCtx: AudioContext | null = null;
 let activeAudioEl: HTMLAudioElement | null = null;
+let activeBlobUrls: string[] = [];
+let activeDragCleanup: (() => void) | null = null;
+
+function registerBlobUrl(url: string): string {
+  activeBlobUrls.push(url);
+  return url;
+}
+
+function cleanupPlayerResources() {
+  if (activeDragCleanup) {
+    try {
+      activeDragCleanup();
+    } catch (_) {}
+    activeDragCleanup = null;
+  }
+
+  if (activePlayerInstance) {
+    try {
+      if (typeof activePlayerInstance.pause === "function") activePlayerInstance.pause();
+      if (typeof activePlayerInstance.remove === "function") activePlayerInstance.remove();
+    } catch (_) {}
+    activePlayerInstance = null;
+  }
+
+  for (const p of extraPlayerInstances) {
+    try {
+      if (typeof p.pause === "function") p.pause();
+      if (typeof p.remove === "function") p.remove();
+    } catch (_) {}
+  }
+  extraPlayerInstances = [];
+
+  if (activeAudioEl) {
+    try {
+      activeAudioEl.pause();
+    } catch (_) {}
+    activeAudioEl = null;
+  }
+
+  for (const u of activeBlobUrls) {
+    try {
+      URL.revokeObjectURL(u);
+    } catch (_) {}
+  }
+  activeBlobUrls = [];
+
+  if (escHandler) {
+    window.removeEventListener("keydown", escHandler);
+    escHandler = null;
+  }
+}
 
 function getAudioContext(): AudioContext {
   if (!audioCtx) {
@@ -117,18 +170,23 @@ export async function playAudioFile(filename: string, actId?: string) {
     if (!clean) return;
 
     const base = clean.split("/").pop() || clean;
+    if (base.toLowerCase().endsWith(".swf")) {
+      return;
+    }
     const stem = base.replace(/\.(ogg|mp3|wav|wma|mid)$/i, "").trim();
 
-    // Candidatos a probar priorizando .ogg (formato nativo Linux convertido), luego .mp3, .wav y original
-    const candidates: string[] = [
-      `${stem}.ogg`,
-      clean,
-      `${stem}.mp3`,
-      `${stem}.wav`,
-    ];
-    if (base !== clean) {
-      candidates.push(base, `${stem}.ogg`, `${stem}.mp3`);
-    }
+    // Candidatos a probar priorizando .ogg (formato nativo Linux convertido)
+    const candidates: string[] = Array.from(
+      new Set([
+        `${stem}.ogg`,
+        `${stem}.OGG`,
+        clean.replace(/\.(mp3|wav|wma)$/i, ".ogg"),
+        clean,
+        base,
+        `${stem}.mp3`,
+        `${stem}.wav`,
+      ])
+    );
 
     let bytes: number[] | null = null;
     for (const cand of candidates) {
@@ -153,15 +211,13 @@ export async function playAudioFile(filename: string, actId?: string) {
     if (bytes && bytes.length > 0) {
       const mime = detectAudioMime(bytes);
       const blob = new Blob([new Uint8Array(bytes)], { type: mime });
-      const blobUrl = URL.createObjectURL(blob);
+      const blobUrl = registerBlobUrl(URL.createObjectURL(blob));
       const audio = new Audio(blobUrl);
       activeAudioEl = audio;
       audio.onended = () => {
-        URL.revokeObjectURL(blobUrl);
         if (activeAudioEl === audio) activeAudioEl = null;
       };
       audio.onerror = () => {
-        URL.revokeObjectURL(blobUrl);
         if (activeAudioEl === audio) activeAudioEl = null;
       };
       await audio.play();
@@ -174,82 +230,179 @@ export async function playAudioFile(filename: string, actId?: string) {
   }
 }
 
-export async function openMinigameModal(item: MinigameItem) {
-  const modalEl = document.getElementById("minigame-modal");
-  if (!modalEl) return;
+/**
+ * Carga una imagen insensible a mayúsculas y extensiones (.webp, .png, .jpg, .gif)
+ * con respaldo directo vía getMinigameBytes + Blob si inti:// falla.
+ */
+async function resolveImageToBlobOrUrl(filename: string, actId: string): Promise<string | null> {
+  const clean = filename.trim();
+  if (!clean) return null;
+  const base = clean.split("/").pop() || clean;
+  const stem = base.replace(/\.(webp|png|jpe?g|gif|bmp)$/i, "");
+  const cands = [
+    `${actId}/${stem}.webp`,
+    `${actId}/${base}`,
+    `${stem}.webp`,
+    `${stem}.png`,
+    `${stem}.jpg`,
+    `${stem}.gif`,
+    base,
+  ];
+  for (const c of cands) {
+    try {
+      const bytes = await api.getMinigameBytes(c);
+      if (bytes && bytes.length > 0) {
+        const mime = detectImageMime(bytes) || "image/webp";
+        return registerBlobUrl(URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mime })));
+      }
+    } catch (_) {}
+  }
+  return null;
+}
 
-  // Limpiar instancia previa
-  closeMinigameModal();
+/**
+ * Engancha recuperación universal de imágenes rotas (probando .webp, .png, .jpg, .gif y Blob RPC).
+ */
+function wireResilientImages(container: HTMLElement, actId: string) {
+  container.querySelectorAll<HTMLImageElement>("img[data-img-file]").forEach((img) => {
+    const rawFile = img.dataset.imgFile || "";
+    if (!rawFile) return;
+    const base = rawFile.split("/").pop() || rawFile;
+    const stem = base.replace(/\.(webp|png|jpe?g|gif|bmp)$/i, "");
+    const urls = [
+      `inti://localhost/minigames/${encodeURIComponent(actId)}/${encodeURIComponent(stem + ".webp")}`,
+      `inti://localhost/minigames/${encodeURIComponent(actId)}/${encodeURIComponent(base)}`,
+      `inti://localhost/media/images/${encodeURIComponent(stem + ".webp")}`,
+      `inti://localhost/media/images/${encodeURIComponent(base)}`,
+      `inti://localhost/minigames/${encodeURIComponent(stem + ".png")}`,
+      `inti://localhost/minigames/${encodeURIComponent(stem + ".jpg")}`,
+      `inti://localhost/minigames/${encodeURIComponent(stem + ".gif")}`,
+    ];
+    let step = 0;
+    img.onerror = async () => {
+      step++;
+      if (step < urls.length) {
+        img.src = urls[step];
+        return;
+      }
+      if (!img.dataset.blobTried) {
+        img.dataset.blobTried = "1";
+        const blobUrl = await resolveImageToBlobOrUrl(rawFile, actId);
+        if (blobUrl) {
+          img.src = blobUrl;
+          return;
+        }
+      }
+      img.style.display = "none";
+    };
+  });
+}
 
+/**
+ * Vista clásica integrada de juegos y actividades Encarta (fiel a 05..13 de referencias_visuales/)
+ */
+export async function renderIntegratedMinigameView(
+  filename: string,
+  viewEl: HTMLElement,
+  articleIdHint?: string
+) {
+  cleanupPlayerResources();
+
+  const item = await api.getMinigameByFilename(filename);
+  const effectiveArticleId = articleIdHint || item.related_article_id || "";
   const isIax = item.extension.toLowerCase() === ".iax";
-  const badgeLabel = isIax ? "IAX INTERACTIVO" : item.extension.replace(".", "").toUpperCase();
 
-  modalEl.classList.remove("hidden");
-  modalEl.innerHTML = `
-    <div class="mg-modal-backdrop" id="mg-modal-backdrop"></div>
-    <div class="mg-modal-window">
-      <header class="mg-modal-header">
-        <div class="mg-modal-title-area">
-          <span class="mg-modal-badge mg-badge-${item.extension.replace(".", "").toLowerCase()}">
-            ${badgeLabel}
-          </span>
-          <div class="mg-title-texts">
-            <h2 class="mg-modal-title" id="mg-modal-title">${esc(item.title)}</h2>
-            <span class="mg-modal-meta" id="mg-modal-meta">${esc(item.filename)} • ${(item.size_bytes / 1024).toFixed(1)} KB</span>
-          </div>
-        </div>
-        <div class="mg-modal-controls">
-          <button class="mg-ctrl-btn" id="mg-btn-restart" title="Reiniciar actividad">🔄</button>
-          <button class="mg-ctrl-btn" id="mg-btn-fullscreen" title="Pantalla completa">⛶</button>
-          <button class="mg-ctrl-btn mg-btn-close" id="mg-btn-close" title="Cerrar">✕</button>
+  // Extraer descripción del IAX para la columna derecha si existe
+  let xmlDoc: Document | null = null;
+  let iaxDesc = item.caption || "";
+  let iaxTitle = item.title;
+  if (isIax) {
+    try {
+      const xml = await api.getIaxContent(item.filename);
+      xmlDoc = new DOMParser().parseFromString(xml, "application/xml");
+      const slideBody = cleanHtmlTags(
+        xmlDoc.querySelector("standardslide caption body")?.textContent ||
+          xmlDoc.querySelector("slide caption body")?.textContent ||
+          xmlDoc.querySelector("toptext text")?.textContent ||
+          ""
+      );
+      if (!iaxDesc && slideBody) {
+        iaxDesc = slideBody;
+      }
+    } catch (_) {}
+  }
+
+  viewEl.innerHTML = `
+    <div class="classic-game-page" id="classic-game-page">
+      <header class="classic-game-header">
+        <h1 class="classic-orange-title" id="mg-integrated-title">${esc(iaxTitle)}</h1>
+        <div class="classic-game-header-actions">
+          ${
+            effectiveArticleId
+              ? `<a href="#/article/${encodeURIComponent(effectiveArticleId)}"
+                    class="encarta-orange-action-btn"
+                    title="${esc(item.related_article_title || "Leer el artículo relacionado")}">
+                   <img src="inti://localhost/media/ui/icons/15065.png" class="action-btn-icon" alt="" onerror="this.style.display='none'" />
+                   <span>Lee el<br/>artículo</span>
+                 </a>`
+              : ""
+          }
+          <button type="button" class="classic-mini-ctrl-btn" id="mg-btn-restart" title="Nuevo intento / Reiniciar">🔄</button>
+          <button type="button" class="classic-mini-ctrl-btn" id="mg-btn-fullscreen" title="Pantalla completa">⛶</button>
         </div>
       </header>
-      <div class="mg-modal-body" id="mg-modal-body">
-        <div class="mg-loading">
-          <div class="loading-spinner">⏳</div>
-          <p>Iniciando actividad interactiva...</p>
+
+      <div class="classic-game-layout">
+        <div class="classic-game-stage-col" id="mg-integrated-stage">
+          <div class="mg-loading">
+            <div class="loading-spinner">⏳</div>
+            <p>Iniciando actividad interactiva...</p>
+          </div>
         </div>
+
+        <aside class="classic-game-info-col">
+          <h2 class="classic-game-blue-title">${esc(iaxTitle)}</h2>
+          <p class="classic-game-desc">${esc(
+            iaxDesc || "Explora esta actividad educativa interactiva de IntiEncarta."
+          )}</p>
+          <div class="classic-game-attribution">
+            <strong>IntiEncarta</strong>
+            <span>Recurso educativo interactivo</span>
+          </div>
+        </aside>
       </div>
     </div>
   `;
 
-  // Controladores de cierre
-  document.getElementById("mg-btn-close")?.addEventListener("click", closeMinigameModal);
-  document.getElementById("mg-modal-backdrop")?.addEventListener("click", closeMinigameModal);
+  const stageCol = document.getElementById("mg-integrated-stage");
+  const pageEl = document.getElementById("classic-game-page");
+  if (!stageCol) return;
 
-  escHandler = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
-      closeMinigameModal();
-    }
-  };
-  window.addEventListener("keydown", escHandler);
-
-  // Pantalla completa
-  const modalWindow = modalEl.querySelector(".mg-modal-window") as HTMLElement;
   document.getElementById("mg-btn-fullscreen")?.addEventListener("click", () => {
     if (!document.fullscreenElement) {
-      modalWindow.requestFullscreen().catch(() => {});
+      pageEl?.requestFullscreen().catch(() => {});
     } else {
       document.exitFullscreen().catch(() => {});
     }
   });
 
-  const bodyEl = document.getElementById("mg-modal-body");
-  if (!bodyEl) return;
+  const reloadCurrent = () => {
+    renderIntegratedMinigameView(filename, viewEl, articleIdHint);
+  };
+  document.getElementById("mg-btn-restart")?.addEventListener("click", reloadCurrent);
 
   const ext = item.extension.toLowerCase();
-
   try {
     if (ext === ".swf") {
-      await renderSwfPlayer(item, bodyEl);
+      await renderSwfPlayer(item, stageCol);
     } else if (ext === ".iax") {
-      await renderIaxPlayer(item, bodyEl);
+      await renderIaxPlayer(item, stageCol, xmlDoc || undefined);
     } else {
-      renderUnsupportedPlayer(item, bodyEl);
+      renderUnsupportedPlayer(item, stageCol);
     }
   } catch (err) {
     console.error("Error iniciando actividad interactiva:", err);
-    bodyEl.innerHTML = `
+    stageCol.innerHTML = `
       <div class="mg-error-state">
         <span class="mg-error-icon">⚠️</span>
         <h3>No se pudo cargar la actividad</h3>
@@ -257,8 +410,15 @@ export async function openMinigameModal(item: MinigameItem) {
         <button class="mg-retry-btn" id="mg-btn-retry">Reintentar</button>
       </div>
     `;
-    document.getElementById("mg-btn-retry")?.addEventListener("click", () => openMinigameModal(item));
+    document.getElementById("mg-btn-retry")?.addEventListener("click", reloadCurrent);
   }
+}
+
+export async function openMinigameModal(item: MinigameItem) {
+  const suffix = item.related_article_id
+    ? `?article=${encodeURIComponent(item.related_article_id)}`
+    : "";
+  router.navigate(`#/minigame/${encodeURIComponent(item.filename)}${suffix}`);
 }
 
 export function closeMinigameModal() {
@@ -267,30 +427,7 @@ export function closeMinigameModal() {
     modalEl.classList.add("hidden");
     modalEl.innerHTML = "";
   }
-
-  if (activePlayerInstance) {
-    try {
-      if (typeof activePlayerInstance.pause === "function") {
-        activePlayerInstance.pause();
-      }
-      if (typeof activePlayerInstance.remove === "function") {
-        activePlayerInstance.remove();
-      }
-    } catch (_) {}
-    activePlayerInstance = null;
-  }
-
-  if (activeAudioEl) {
-    try {
-      activeAudioEl.pause();
-    } catch (_) {}
-    activeAudioEl = null;
-  }
-
-  if (escHandler) {
-    window.removeEventListener("keydown", escHandler);
-    escHandler = null;
-  }
+  cleanupPlayerResources();
 }
 
 /**
@@ -374,7 +511,7 @@ async function renderSwfPlayer(item: MinigameItem, container: HTMLElement) {
     }
   }
 
-  container.innerHTML = `<div class="ruffle-container panorama-stage" id="ruffle-container" style="width:100%; height:460px; min-height:460px;"></div>`;
+  container.innerHTML = `<div class="ruffle-container panorama-stage" id="ruffle-container" style="width:100%; height:460px; min-height:460px; display:block;"></div>`;
   const ruffleBox = document.getElementById("ruffle-container")!;
 
   const ruffleFactory = (window as any).RufflePlayer?.newest?.();
@@ -383,8 +520,9 @@ async function renderSwfPlayer(item: MinigameItem, container: HTMLElement) {
   }
 
   const player = ruffleFactory.createPlayer();
+  player.style.display = "block";
   player.style.width = "100%";
-  player.style.height = "100%";
+  player.style.height = "460px";
   ruffleBox.appendChild(player);
   activePlayerInstance = player;
 
@@ -397,31 +535,19 @@ async function renderSwfPlayer(item: MinigameItem, container: HTMLElement) {
     backgroundColor: "#111111",
     letterbox: "on",
   });
-
-  document.getElementById("mg-btn-restart")?.addEventListener("click", async () => {
-    try {
-      if (typeof player.reload === "function") {
-        await player.reload();
-      } else {
-        await openMinigameModal(item);
-      }
-    } catch (_) {
-      await openMinigameModal(item);
-    }
-  });
 }
 
 /** Enrutador principal de los 6 motores de archivos .IAX */
-async function renderIaxPlayer(item: MinigameItem, container: HTMLElement) {
-  const xmlContent = await api.getIaxContent(item.filename);
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(xmlContent, "application/xml");
+async function renderIaxPlayer(item: MinigameItem, container: HTMLElement, existingDoc?: Document) {
+  const doc =
+    existingDoc ||
+    new DOMParser().parseFromString(await api.getIaxContent(item.filename), "application/xml");
 
   const iai = doc.querySelector("iai");
   const baseType = iai?.getAttribute("basecontroltype") || "Generic";
   const friendlyName = iai?.getAttribute("friendlyname") || item.title;
 
-  const titleEl = document.getElementById("mg-modal-title");
+  const titleEl = document.getElementById("mg-integrated-title");
   if (titleEl && item.title && !item.title.includes("(")) {
     titleEl.textContent = item.title;
   }
@@ -745,8 +871,8 @@ async function renderSlideShowOrVr(
       const badgeText = slide.isVr ? "🌐 Recorrido Panorámico 360° Encarta" : "🎨 Ilustración Interactiva Encarta";
       container.innerHTML = `
         <div class="mg-pano-layout">
-          <div class="mg-pano-viewer-wrap panorama-stage" style="position:relative; width:100%; height:460px; min-height:460px; margin:0 auto;">
-            <div class="ruffle-container panorama-stage" id="ruffle-pano-container" style="width:100%; height:100%; min-height:460px;"></div>
+          <div class="mg-pano-viewer-wrap panorama-stage" style="position:relative; width:100%; height:460px; min-height:460px; display:block; margin:0 auto;">
+            <div class="ruffle-container panorama-stage" id="ruffle-pano-container" style="width:100%; height:460px; min-height:460px; display:block;"></div>
             <div class="mg-pano-overlay-badge">${badgeText}</div>
             ${renderHotspotsHtml(slide.hotspots, sW, sH)}
           </div>
@@ -786,8 +912,9 @@ async function renderSlideShowOrVr(
       const ruffleFactory = (window as any).RufflePlayer?.newest?.();
       if (ruffleBox && ruffleFactory) {
         const player = ruffleFactory.createPlayer();
+        player.style.display = "block";
         player.style.width = "100%";
-        player.style.height = "100%";
+        player.style.height = "460px";
         ruffleBox.appendChild(player);
         activePlayerInstance = player;
 
@@ -811,13 +938,13 @@ async function renderSlideShowOrVr(
       return;
     } else {
       // Fallback a imagen estática o miniatura del catálogo
-      const imgUrl = detectedBlobUrl || `inti://localhost/minigames/${slide.image}`;
+      const imgUrl = detectedBlobUrl || `inti://localhost/minigames/${encodeURIComponent(actId)}/${encodeURIComponent(slide.image)}`;
       const fallbackThumb = item.thumb_path ? assetUrl(item.thumb_path) : "";
 
       container.innerHTML = `
         <div class="mg-pano-layout">
-          <div class="mg-pano-viewer-wrap panorama-stage" style="position:relative; width:100%; height:460px; min-height:460px; margin:0 auto;">
-            <img src="${imgUrl}" alt="${esc(slide.title)}" class="mg-static-slide-img" style="width:100%; height:100%; object-fit:contain;" onerror="if (!this.dataset.retry1) { this.dataset.retry1='1'; this.src='inti://localhost/media/images/${esc(slide.image)}'; } else if (!this.dataset.retry2) { this.dataset.retry2='1'; this.src='inti://localhost/minigames/${esc(slide.image)}'; } else if (fallbackThumb) { this.src='${fallbackThumb}'; } else { this.style.display='none'; }" />
+          <div class="mg-pano-viewer-wrap panorama-stage" style="position:relative; width:100%; height:460px; min-height:460px; display:block; margin:0 auto;">
+            <img src="${imgUrl}" data-img-file="${esc(slide.image)}" alt="${esc(slide.title)}" class="mg-static-slide-img" style="width:100%; height:100%; object-fit:contain;" />
             <div class="mg-pano-overlay-badge">🎨 Ilustración Interactiva Encarta</div>
             ${renderHotspotsHtml(slide.hotspots, sW, sH)}
           </div>
@@ -843,6 +970,12 @@ async function renderSlideShowOrVr(
           </div>
         </div>
       `;
+
+      wireResilientImages(container, actId);
+      if (!slide.image && fallbackThumb) {
+        const im = container.querySelector<HTMLImageElement>(".mg-static-slide-img");
+        if (im) im.src = fallbackThumb;
+      }
 
       if (slide.audio) {
         document.getElementById("pano-slide-audio")?.addEventListener("click", () => {
@@ -924,24 +1057,24 @@ async function renderSlideShowOrVr(
         <div class="slideshow-stage ${hasSwf ? "swf-stage-mode" : ""}">
           ${
             hasSwf
-              ? `<div class="slideshow-swf-wrapper panorama-stage" style="position:relative; width:100%; height:460px; min-height:460px; margin:0 auto;">
-                   <div class="ruffle-container panorama-stage" id="ruffle-slide-container" style="width: 100%; height: 100%; min-height: 460px;"></div>
+              ? `<div class="slideshow-swf-wrapper panorama-stage" style="position:relative; width:100%; height:460px; min-height:460px; display:block; margin:0 auto;">
+                   <div class="ruffle-container panorama-stage" id="ruffle-slide-container" style="width: 100%; height: 460px; min-height: 460px; display: block;"></div>
                    ${renderHotspotsHtml(s.hotspots, sW, sH)}
                  </div>`
               : `
-            <div class="slide-visual-card panorama-stage" style="position:relative; width:100%; height:460px; min-height:460px; margin:0 auto;">
+            <div class="slide-visual-card panorama-stage" style="position:relative; width:100%; height:460px; min-height:460px; display:block; margin:0 auto;">
               ${
                 slideBlobUrl
                   ? `<img src="${slideBlobUrl}" alt="${esc(s.title)}" class="slide-visual-thumb" style="width:100%; height:100%; object-fit:contain;" />`
                   : hasStaticImg
-                  ? `<img src="inti://localhost/minigames/${esc(s.image)}" alt="${esc(s.title)}" class="slide-visual-thumb" style="width:100%; height:100%; object-fit:contain;" onerror="if (!this.dataset.retry1) { this.dataset.retry1='1'; this.src='inti://localhost/media/images/${esc(s.image)}'; } else if (!this.dataset.retry2) { this.dataset.retry2='1'; this.src='inti://localhost/minigames/${esc(s.image)}'; } else if (thumbImg) { this.src='${thumbImg}'; } else { this.style.display='none'; }" />`
+                  ? `<img src="inti://localhost/minigames/${encodeURIComponent(actId)}/${esc(s.image)}" data-img-file="${esc(s.image)}" alt="${esc(s.title)}" class="slide-visual-thumb" style="width:100%; height:100%; object-fit:contain;" />`
                   : thumbImg
                   ? `<img src="${thumbImg}" alt="${esc(s.title)}" class="slide-visual-thumb" style="width:100%; height:100%; object-fit:contain;" />`
                   : `<span class="slide-visual-icon">🪐</span>`
               }
               ${renderHotspotsHtml(s.hotspots, sW, sH)}
               <div class="slide-tag-row">
-                <span class="slide-badge">Paso ${idx + 1}</span>
+                <span class="slide-badge">${idx + 1} de ${slides.length}</span>
                 ${s.image ? `<span class="slide-file-badge">${esc(s.image)}</span>` : ""}
               </div>
             </div>`
@@ -958,6 +1091,8 @@ async function renderSlideShowOrVr(
       </div>
     `;
 
+    wireResilientImages(container, actId);
+
     if (hasSwf) {
       if (activePlayerInstance) {
         try {
@@ -969,8 +1104,9 @@ async function renderSlideShowOrVr(
       const ruffleFactory = (window as any).RufflePlayer?.newest?.();
       if (ruffleBox && ruffleFactory) {
         const player = ruffleFactory.createPlayer();
+        player.style.display = "block";
         player.style.width = "100%";
-        player.style.height = "100%";
+        player.style.height = "460px";
         ruffleBox.appendChild(player);
         activePlayerInstance = player;
 
@@ -1023,6 +1159,18 @@ async function renderSlideShowOrVr(
 // 2. MOTOR DRAG & DROP NATIVO (DragDrop)
 // ─────────────────────────────────────────────────────────────────────────────
 
+interface DDPoint {
+  x: number;
+  y: number;
+}
+
+interface DDBBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
 interface DDTarget {
   id: string;
   groupId?: string;
@@ -1033,6 +1181,8 @@ interface DDTarget {
   y: number;
   w: number;
   h: number;
+  hotBBox: DDBBox;
+  hotPolygon: DDPoint[];
   isSolved: boolean;
 }
 
@@ -1043,7 +1193,31 @@ interface DDToken {
   label: string;
   img: string;
   audio?: string;
+  trayW: number;
+  trayH: number;
   isPlaced: boolean;
+}
+
+function isPointInPolygon(px: number, py: number, poly: DDPoint[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x;
+    const yi = poly[i].y;
+    const xj = poly[j].x;
+    const yj = poly[j].y;
+    const intersects = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi || 1e-9) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+function isPointInBBox(px: number, py: number, box: DDBBox, pad = 0): boolean {
+  return (
+    px >= box.minX - pad &&
+    px <= box.maxX + pad &&
+    py >= box.minY - pad &&
+    py <= box.maxY + pad
+  );
 }
 
 async function renderDragDropGame(
@@ -1052,6 +1226,13 @@ async function renderDragDropGame(
   container: HTMLElement,
   item: MinigameItem
 ) {
+  if (activeDragCleanup) {
+    try {
+      activeDragCleanup();
+    } catch (_) {}
+    activeDragCleanup = null;
+  }
+
   const actId = item.filename.replace(/\.[^/.]+$/, "").split("/").pop() || "";
   const stageImg = doc.querySelector("standardslide image")?.textContent?.trim() || "";
   const iaiEl = doc.querySelector("iai");
@@ -1060,10 +1241,12 @@ async function renderDragDropGame(
   const stageHeight = parseInt(iaiGameEl?.getAttribute("stageheight") || iaiEl?.getAttribute("height") || "230", 10) || 230;
 
   const topTextEl = doc.querySelector("toptext text") || doc.querySelector("standardslide caption body");
-  const rawInstruction = topTextEl?.textContent || "Arrastra o selecciona cada ficha y colócala en su casilla correcta sobre el tablero.";
+  const rawInstruction = topTextEl?.textContent || "Arrastra cada imagen a su lugar correspondiente sobre el dibujo.";
   const instruction = cleanHtmlTags(rawInstruction);
 
   const title = item.title && !item.title.includes("(") ? item.title : cleanFriendly(friendlyName);
+  const intTitleEl = document.getElementById("mg-integrated-title");
+  if (intTitleEl && title) intTitleEl.textContent = title;
   const rewardText = cleanHtmlTags(doc.querySelector("rewards reward text")?.textContent || "¡Enhorabuena, excelente puntuación!");
 
   function cleanTokenLabel(imgName: string, toolText: string, idx: number): string {
@@ -1087,7 +1270,6 @@ async function renderDragDropGame(
     return `Ficha ${idx + 1}`;
   }
 
-  // Pre-calcular clusters de hotareas para actividades de clasificación por grupo/categoría
   interface ItemBBox {
     itemId: string;
     minX: number;
@@ -1165,7 +1347,6 @@ async function renderDragDropGame(
         if (bbox.explicitGroup && other.explicitGroup) {
           return bbox.explicitGroup === other.explicitGroup;
         }
-        // Solo agrupar si son zonas grandes (corrales de clasificación > 15000px²) con solapamiento casi total (IoU >= 0.75)
         if (bbox.area >= 15000 && other.area >= 15000) {
           return calculateBBoxIoU(bbox, other) >= 0.75;
         }
@@ -1196,32 +1377,45 @@ async function renderDragDropGame(
     const imgName = imgEl?.textContent?.trim() || "";
     const tooltext = cleanHtmlTags(it.querySelector("tooltext")?.textContent || "");
     const solvedtooltext = cleanHtmlTags(it.querySelector("solvedtooltext")?.textContent || "");
-    // Usar exclusivamente el nombre corto (tooltext o imgName limpio); nunca solvedtooltext
     const label = cleanTokenLabel(imgName, tooltext, idx);
 
     let ox = parseInt(imgEl?.getAttribute("onstagex") || "0", 10);
     let oy = parseInt(imgEl?.getAttribute("onstagey") || "0", 10);
     let ow = parseInt(imgEl?.getAttribute("onstagewidth") || "36", 10);
     let oh = parseInt(imgEl?.getAttribute("onstageheight") || "25", 10);
+    const bw = parseInt(imgEl?.getAttribute("inbucketwidth") || "0", 10);
+    const bh = parseInt(imgEl?.getAttribute("inbucketheight") || "0", 10);
 
+    const srcW = bw > 0 ? bw : ow;
+    const srcH = bh > 0 ? bh : oh;
+    const trayScale = Math.min(84 / Math.max(srcW, 1), 52 / Math.max(srcH, 1), 1.15);
+    const trayW = Math.max(36, Math.round(srcW * trayScale));
+    const trayH = Math.max(32, Math.round(srcH * trayScale));
+
+    const hotPolygon: DDPoint[] = [];
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     const hotPoints = it.querySelectorAll("hotarea point");
-    if (hotPoints.length > 0 && (ox === 0 && oy === 0)) {
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      hotPoints.forEach((p) => {
-        const px = parseInt(p.querySelector("x")?.textContent || "0", 10);
-        const py = parseInt(p.querySelector("y")?.textContent || "0", 10);
-        if (px < minX) minX = px;
-        if (px > maxX) maxX = px;
-        if (py < minY) minY = py;
-        if (py > maxY) maxY = py;
-      });
-      if (minX !== Infinity && maxX > minX) {
-        ox = minX;
-        oy = minY;
-        ow = Math.max(maxX - minX, 24);
-        oh = Math.max(maxY - minY, 20);
-      }
+    hotPoints.forEach((p) => {
+      const px = parseInt(p.querySelector("x")?.textContent || "0", 10);
+      const py = parseInt(p.querySelector("y")?.textContent || "0", 10);
+      hotPolygon.push({ x: px, y: py });
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+    });
+
+    if (hotPoints.length > 0 && ox === 0 && oy === 0 && minX !== Infinity && maxX > minX) {
+      ox = minX;
+      oy = minY;
+      ow = Math.max(maxX - minX, 24);
+      oh = Math.max(maxY - minY, 20);
     }
+
+    const hotBBox: DDBBox =
+      hotPoints.length > 0 && minX !== Infinity && maxX > minX
+        ? { minX, minY, maxX, maxY }
+        : { minX: ox, minY: oy, maxX: ox + ow, maxY: oy + oh };
 
     const isTarget = ox > 0 || oy > 0 || hotPoints.length > 0;
     if (isTarget) {
@@ -1235,6 +1429,8 @@ async function renderDragDropGame(
         y: oy,
         w: ow,
         h: oh,
+        hotBBox,
+        hotPolygon,
         isSolved: false,
       });
     }
@@ -1254,12 +1450,14 @@ async function renderDragDropGame(
         label,
         img: imgName,
         audio: itemAudio || undefined,
+        trayW,
+        trayH,
         isPlaced: false,
       });
     }
   });
 
-  // Intentar cargar bytes del fondo/tablero SWF
+  // Cargar bytes del tablero SWF de fondo
   let stageBytes: number[] | null = null;
   if (stageImg.toLowerCase().endsWith(".swf")) {
     try {
@@ -1273,40 +1471,26 @@ async function renderDragDropGame(
     }
   }
 
-  // Barajar fichas para la bandeja
   const shuffledTokens = [...tokens].sort(() => Math.random() - 0.5);
 
   container.innerHTML = `
-    <div class="dd-game-container">
-      <div class="dd-header-bar">
-        <div class="dd-title-info">
-          <span class="dd-title-icon">🧩</span>
-          <div>
-            <h3 class="dd-title">${esc(title)}</h3>
-            <p class="dd-instruction">${esc(instruction)}</p>
-          </div>
-        </div>
+    <div class="dd-game-container encarta-purple-game">
+      <div class="dd-header-bar encarta-purple-bar">
+        <p class="dd-instruction">${esc(instruction)}</p>
         <div class="dd-score-board">
-          <div class="dd-stat">
-            <span class="dd-stat-label">Aciertos</span>
-            <span class="dd-stat-val dd-stat-matches" id="dd-score-matches">0 / ${targets.length}</span>
-          </div>
-          <div class="dd-stat">
-            <span class="dd-stat-label">Intentos</span>
-            <span class="dd-stat-val" id="dd-score-tries">0</span>
-          </div>
-          <button class="dd-reset-btn" id="dd-btn-reset" title="Reiniciar actividad">🔄</button>
+          <span class="dd-purple-score">Puntuación: <strong id="dd-score-matches">0</strong> aciertos / <strong id="dd-score-tries">0</strong> intentos</span>
+          <button class="encarta-purple-reset-btn" id="dd-btn-reset" title="Nuevo intento">Nuevo intento</button>
         </div>
       </div>
 
       <div class="dd-stage-wrapper">
-        <div class="dd-stage-board" style="aspect-ratio: ${stageWidth} / ${stageHeight}; max-width: ${stageWidth}px;">
+        <div class="dd-stage-board" id="dd-stage-board" style="aspect-ratio: ${stageWidth} / ${stageHeight}; max-width: ${Math.max(stageWidth, 560)}px;">
           <div class="dd-stage-bg" id="dd-stage-bg">
             ${
               !stageBytes
                 ? `<div class="dd-stage-fallback-grid">
                      <span class="dd-fallback-icon">📐</span>
-                     <p>Tablero Interactivo de Operaciones</p>
+                     <p>Tablero Interactivo</p>
                    </div>`
                 : ""
             }
@@ -1318,10 +1502,7 @@ async function renderDragDropGame(
               <div class="dd-target-slot"
                    id="target-${t.id}"
                    data-target-id="${t.id}"
-                   data-expected-label="${esc(t.label)}"
-                   style="left: ${(t.x / stageWidth) * 100}%; top: ${(t.y / stageHeight) * 100}%; width: ${(t.w / stageWidth) * 100}%; height: ${(t.h / stageHeight) * 100}%;"
-                   title="Casilla para colocar la ficha correcta">
-                <span class="dd-slot-placeholder">?</span>
+                   style="left: ${(t.x / stageWidth) * 100}%; top: ${(t.y / stageHeight) * 100}%; width: ${(t.w / stageWidth) * 100}%; height: ${(t.h / stageHeight) * 100}%;">
                 <span class="dd-slot-label hidden"></span>
               </div>`
               )
@@ -1332,43 +1513,55 @@ async function renderDragDropGame(
 
       <div class="dd-tray-section">
         <div class="dd-tray-header">
-          <span class="dd-tray-title">🏷️ Fichas para colocar (haz clic en una ficha y luego en su casilla):</span>
-          <span class="dd-tray-hint" id="dd-tray-feedback">Selecciona una ficha para empezar...</span>
+          <span class="dd-tray-title">Fichas (arrastra cada imagen a su lugar sobre el dibujo):</span>
+          <span class="dd-tray-hint" id="dd-tray-feedback">Arrastra una imagen o selecciona una ficha para empezar...</span>
         </div>
         <div class="dd-tray-items" id="dd-tray-items">
           ${shuffledTokens
-            .map(
-              (t) => `
-            <button class="dd-token-btn"
+            .map((t) => {
+              const hasImg = Boolean(t.img) && isStaticImage(t.img);
+              const hasSwf = Boolean(t.img) && t.img.toLowerCase().endsWith(".swf");
+              const hasGraphic = hasImg || hasSwf;
+              return `
+            <button type="button"
+                    class="dd-token-btn ${hasGraphic ? "has-graphic" : ""}"
                     id="${t.id}"
                     data-token-id="${t.id}"
                     data-target-id="${t.targetId}"
-                    data-label="${esc(t.label)}"
-                    draggable="true">
+                    data-label="${esc(t.label)}">
               ${
-                t.img && isStaticImage(t.img)
-                  ? `<img src="inti://localhost/minigames/${encodeURIComponent(actId)}/${esc(t.img)}" alt="" class="dd-token-thumb" onerror="if (!this.dataset.retry1) { this.dataset.retry1='1'; this.src='inti://localhost/media/images/${esc(t.img)}'; } else if (!this.dataset.retry2) { this.dataset.retry2='1'; this.src='inti://localhost/minigames/${esc(t.img)}'; } else { this.style.display='none'; }" />`
-                  : t.img && t.img.toLowerCase().endsWith(".swf")
-                  ? `<div class="dd-token-swf-preview" data-swf="${esc(t.img)}" title="${esc(t.label)}"></div>`
+                hasGraphic
+                  ? `<span class="dd-token-media-slot">
+                       <span class="dd-token-media-spacer" style="width:${t.trayW}px;height:${t.trayH}px;" aria-hidden="true"></span>
+                       <span class="dd-token-media" data-token-id="${t.id}" style="width:${t.trayW}px;height:${t.trayH}px;" title="Arrastra la imagen a su lugar">
+                         ${
+                           hasImg
+                             ? `<img src="inti://localhost/minigames/${encodeURIComponent(actId)}/${encodeURIComponent(t.img)}" data-img-file="${esc(t.img)}" alt="" class="dd-token-thumb" draggable="false" />`
+                             : `<span class="dd-token-swf-preview" data-swf="${esc(t.img)}"></span>`
+                         }
+                       </span>
+                     </span>`
                   : ""
               }
               <span class="dd-token-text">${t.audio ? '<span class="dd-token-audio-icon">🔊</span> ' : ""}${esc(t.label)}</span>
-            </button>`
-            )
+            </button>`;
+            })
             .join("")}
         </div>
       </div>
 
       <div class="match-celebration hidden" id="dd-celebration">
         <div class="match-celeb-content">
-          <span class="celeb-icon">🏆</span>
+          <div class="encarta-green-check-badge">✓</div>
           <h3>${esc(rewardText)}</h3>
           <p>Has resuelto correctamente todas las casillas del tablero interactivo.</p>
-          <button class="mg-play-again-btn" id="dd-btn-replay">Volver a jugar</button>
+          <button class="encarta-purple-reset-btn" id="dd-btn-replay">Nuevo intento</button>
         </div>
       </div>
     </div>
   `;
+
+  wireResilientImages(container, actId);
 
   const ruffleFactory = (window as any).RufflePlayer?.newest?.();
 
@@ -1384,6 +1577,7 @@ async function renderDragDropGame(
       const player = ruffleFactory.createPlayer();
       player.style.width = "100%";
       player.style.height = "100%";
+      player.style.pointerEvents = "none";
       bgBox.appendChild(player);
       activePlayerInstance = player;
 
@@ -1391,13 +1585,14 @@ async function renderDragDropGame(
         data: new Uint8Array(stageBytes),
         base: `inti://localhost/minigames/${encodeURIComponent(actId)}/`,
         autoplay: "on",
-        backgroundColor: "#263238",
+        backgroundColor: null,
+        wmode: "transparent",
         letterbox: "on",
       });
     }
   }
 
-  // Previsualizaciones vectoriales de fichas SWF si existen
+  // Previsualizaciones vectoriales de fichas SWF
   if (ruffleFactory) {
     const swfPreviews = container.querySelectorAll<HTMLElement>(".dd-token-swf-preview");
     swfPreviews.forEach(async (preview) => {
@@ -1414,18 +1609,21 @@ async function renderDragDropGame(
             bytes = null;
           }
         }
-        if (bytes && bytes.length > 0) {
+        if (bytes && bytes.length > 0 && isSwfMagicBytes(bytes)) {
           const miniPlayer = ruffleFactory.createPlayer();
+          miniPlayer.style.display = "block";
           miniPlayer.style.width = "100%";
           miniPlayer.style.height = "100%";
           miniPlayer.style.pointerEvents = "none";
           preview.appendChild(miniPlayer);
+          extraPlayerInstances.push(miniPlayer);
           await miniPlayer.load({
             data: new Uint8Array(bytes),
             base: `inti://localhost/minigames/${encodeURIComponent(actId)}/`,
             autoplay: "on",
             backgroundColor: null,
-            letterbox: "off",
+            wmode: "transparent",
+            letterbox: "on",
           });
           const parentBtn = preview.closest(".dd-token-btn");
           const textEl = parentBtn?.querySelector(".dd-token-text") as HTMLElement | null;
@@ -1439,7 +1637,6 @@ async function renderDragDropGame(
     });
   }
 
-  // Interacción de juego (Clic y Arrastre)
   let selectedTokenData: DDToken | null = null;
   let matches = 0;
   let tries = 0;
@@ -1448,136 +1645,162 @@ async function renderDragDropGame(
   const triesEl = document.getElementById("dd-score-tries");
   const feedbackEl = document.getElementById("dd-tray-feedback");
   const celebEl = document.getElementById("dd-celebration");
+  const stageBoard = document.getElementById("dd-stage-board");
+  const targetsLayer = document.getElementById("dd-targets-layer");
 
   const tokenBtns = container.querySelectorAll<HTMLButtonElement>(".dd-token-btn");
-  const targetSlots = container.querySelectorAll<HTMLElement>(".dd-target-slot");
 
-  tokenBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (btn.classList.contains("placed")) return;
-      tokenBtns.forEach((b) => b.classList.remove("selected"));
-      btn.classList.add("selected");
+  function doesTokenMatchTarget(tok: DDToken, target: DDTarget): boolean {
+    const tokenImg = (tok.img || "").trim().toLowerCase();
+    const targetImg = (target.img || "").trim().toLowerCase();
+    const sameId = tok.targetId !== "" && tok.targetId === target.id;
+    const sameGroup = Boolean(tok.groupId) && Boolean(target.groupId) && tok.groupId === target.groupId;
+    const sameGraphicAsset = Boolean(tokenImg) && Boolean(targetImg) && tokenImg === targetImg;
+    const textOnlyMatch =
+      !tokenImg &&
+      !targetImg &&
+      tok.label.trim().toLowerCase() === target.label.trim().toLowerCase();
+    return sameId || sameGroup || sameGraphicAsset || textOnlyMatch;
+  }
 
-      const tokenId = btn.dataset.tokenId;
-      selectedTokenData = shuffledTokens.find((t) => t.id === tokenId) || null;
-      if (selectedTokenData?.audio) {
-        playAudioFile(selectedTokenData.audio, actId);
+  function targetContainsStagePoint(t: DDTarget, sx: number, sy: number, strictOnly: boolean): boolean {
+    const polyHit = t.hotPolygon.length >= 3 ? isPointInPolygon(sx, sy, t.hotPolygon) : false;
+    const stageRectHit = isPointInBBox(
+      sx,
+      sy,
+      { minX: t.x, minY: t.y, maxX: t.x + t.w, maxY: t.y + t.h },
+      strictOnly ? 0 : 4
+    );
+    if (strictOnly) return polyHit || stageRectHit;
+    const bw = t.hotBBox.maxX - t.hotBBox.minX;
+    const bh = t.hotBBox.maxY - t.hotBBox.minY;
+    const pad = bw < 36 || bh < 36 ? 6 : 2;
+    return polyHit || stageRectHit || isPointInBBox(sx, sy, t.hotBBox, pad);
+  }
+
+  function evaluatePlacementAtStagePoint(stageX: number, stageY: number, tokenToPlace: DDToken) {
+    if (tokenToPlace.isPlaced) return;
+
+    // 1. Buscar coincidencia exacta en polígono o área colocada del tablero
+    let matchedTarget = targets.find(
+      (t) =>
+        !t.isSolved &&
+        doesTokenMatchTarget(tokenToPlace, t) &&
+        targetContainsStagePoint(t, stageX, stageY, true)
+    );
+
+    // 2. Fallback con hotarea completa (corrales o piezas pequeñas con tolerancia), evitando colisión directa con otra pieza
+    if (!matchedTarget) {
+      const hitWrongStrict = targets.some(
+        (t) =>
+          !t.isSolved &&
+          !doesTokenMatchTarget(tokenToPlace, t) &&
+          targetContainsStagePoint(t, stageX, stageY, true)
+      );
+      if (!hitWrongStrict) {
+        matchedTarget = targets.find(
+          (t) =>
+            !t.isSolved &&
+            doesTokenMatchTarget(tokenToPlace, t) &&
+            targetContainsStagePoint(t, stageX, stageY, false)
+        );
       }
-      if (selectedTokenData && feedbackEl) {
-        feedbackEl.textContent = `Ficha seleccionada: "${selectedTokenData.label}". Ahora haz clic en su casilla del tablero.`;
-      }
-    });
-
-    btn.addEventListener("dragstart", (e) => {
-      const tokenId = btn.dataset.tokenId;
-      selectedTokenData = shuffledTokens.find((t) => t.id === tokenId) || null;
-      e.dataTransfer?.setData("text/plain", tokenId || "");
-    });
-  });
-
-  const checkPlacement = (slot: HTMLElement) => {
-    if (!selectedTokenData) {
-      if (feedbackEl) feedbackEl.textContent = "¡Selecciona primero una ficha de la bandeja inferior!";
-      return;
     }
-    const targetId = slot.dataset.targetId;
-    const initialTargetData = targets.find((t) => t.id === targetId);
-    if (!initialTargetData) return;
-
-    // Si la casilla ya está resuelta pero pertenece a un grupo/categoría, redirigir a la siguiente casilla libre del grupo
-    let activeTarget = initialTargetData;
-    if (activeTarget.isSolved && activeTarget.groupId) {
-      const nextUnsolved = targets.find((t) => t.groupId === activeTarget.groupId && !t.isSolved);
-      if (nextUnsolved) {
-        activeTarget = nextUnsolved;
-      }
-    }
-    if (activeTarget.isSolved) return;
 
     tries++;
     if (triesEl) triesEl.textContent = String(tries);
 
-    // Validación: 1 a 1 estricta en diagramas/anatomía/mapas; o coincidencia de grupo en clasificación con categorías explícitas
-    const isMatch =
-      selectedTokenData.targetId === activeTarget.id ||
-      selectedTokenData.label.trim().toLowerCase() === activeTarget.label.trim().toLowerCase() ||
-      (Boolean(selectedTokenData.groupId) && Boolean(activeTarget.groupId) && selectedTokenData.groupId === activeTarget.groupId);
-
-    if (isMatch) {
+    if (matchedTarget) {
       playChime(true);
-      if (selectedTokenData.audio) {
-        playAudioFile(selectedTokenData.audio, actId);
+      if (tokenToPlace.audio) {
+        playAudioFile(tokenToPlace.audio, actId);
       }
       matches++;
-      activeTarget.isSolved = true;
-      if (matchesEl) matchesEl.textContent = `${matches} / ${targets.length}`;
+      matchedTarget.isSolved = true;
+      tokenToPlace.isPlaced = true;
+      if (matchesEl) matchesEl.textContent = String(matches);
 
-      const targetSlotEl = document.getElementById(`target-${activeTarget.id}`) || slot;
-      targetSlotEl.classList.add("solved");
-      const placeholder = targetSlotEl.querySelector(".dd-slot-placeholder");
-      if (placeholder) placeholder.remove();
+      const targetSlotEl = document.getElementById(`target-${matchedTarget.id}`);
+      if (targetSlotEl) {
+        targetSlotEl.classList.add("solved");
+        targetSlotEl.title = tokenToPlace.label;
 
-      const labelEl = targetSlotEl.querySelector(".dd-slot-label") as HTMLElement;
-      if (labelEl) {
-        labelEl.textContent = selectedTokenData.label;
-        labelEl.classList.remove("hidden");
-      }
+        const labelEl = targetSlotEl.querySelector(".dd-slot-label") as HTMLElement | null;
+        const hasGraphic =
+          Boolean(tokenToPlace.img) &&
+          (isStaticImage(tokenToPlace.img) || tokenToPlace.img.toLowerCase().endsWith(".swf"));
 
-      if (selectedTokenData.img && isStaticImage(selectedTokenData.img)) {
-        const img = document.createElement("img");
-        img.className = "dd-slot-placed-thumb";
-        img.src = `inti://localhost/minigames/${encodeURIComponent(actId)}/${selectedTokenData.img}`;
-        img.onerror = () => {
-          if (!img.dataset.retry1) {
-            img.dataset.retry1 = "1";
-            img.src = `inti://localhost/media/images/${selectedTokenData!.img}`;
-          } else if (!img.dataset.retry2) {
-            img.dataset.retry2 = "1";
-            img.src = `inti://localhost/minigames/${selectedTokenData!.img}`;
-          } else {
-            img.style.display = "none";
+        if (hasGraphic) {
+          targetSlotEl.classList.add("solved-graphic");
+          if (labelEl) labelEl.style.display = "none";
+        } else {
+          targetSlotEl.classList.add("solved-text");
+          if (labelEl) {
+            const txt = tokenToPlace.label;
+            const fitSize = Math.max(
+              9,
+              Math.min(13, Math.floor(Math.min(matchedTarget.h * 0.72, (matchedTarget.w * 1.65) / Math.max(txt.length, 3))))
+            );
+            labelEl.style.fontSize = `${fitSize}px`;
+            labelEl.textContent = txt;
+            labelEl.classList.remove("hidden");
           }
-        };
-        targetSlotEl.appendChild(img);
-      } else if (selectedTokenData.img && selectedTokenData.img.toLowerCase().endsWith(".swf")) {
-        const placedSwfWrap = document.createElement("div");
-        placedSwfWrap.className = "dd-slot-placed-swf";
-        targetSlotEl.appendChild(placedSwfWrap);
-        if (ruffleFactory) {
-          const currentImg = selectedTokenData.img;
-          (async () => {
-            try {
-              let bytes: number[] | null = null;
+        }
+
+        if (tokenToPlace.img && isStaticImage(tokenToPlace.img)) {
+          const img = document.createElement("img");
+          img.className = "dd-slot-placed-thumb";
+          img.dataset.imgFile = tokenToPlace.img;
+          img.src = `inti://localhost/minigames/${encodeURIComponent(actId)}/${encodeURIComponent(tokenToPlace.img)}`;
+          targetSlotEl.appendChild(img);
+          wireResilientImages(targetSlotEl, actId);
+        } else if (tokenToPlace.img && tokenToPlace.img.toLowerCase().endsWith(".swf")) {
+          const placedSwfWrap = document.createElement("div");
+          placedSwfWrap.className = "dd-slot-placed-swf";
+          targetSlotEl.appendChild(placedSwfWrap);
+          if (ruffleFactory) {
+            const currentImg = tokenToPlace.img;
+            (async () => {
               try {
-                bytes = await api.getMinigameBytes(`${actId}/${currentImg}`);
-              } catch (_) {
-                bytes = await api.getMinigameBytes(currentImg);
-              }
-              if (bytes && bytes.length > 0) {
-                const slotPlayer = ruffleFactory.createPlayer();
-                slotPlayer.style.width = "100%";
-                slotPlayer.style.height = "100%";
-                slotPlayer.style.pointerEvents = "none";
-                placedSwfWrap.appendChild(slotPlayer);
-                await slotPlayer.load({
-                  data: new Uint8Array(bytes),
-                  base: `inti://localhost/minigames/${encodeURIComponent(actId)}/`,
-                  autoplay: "on",
-                  backgroundColor: null,
-                  letterbox: "off",
-                });
-                if (labelEl && (labelEl.textContent?.startsWith("Ficha ") || /^\d+$/.test(labelEl.textContent || ""))) {
-                  labelEl.style.display = "none";
+                let bytes: number[] | null = null;
+                try {
+                  bytes = await api.getMinigameBytes(`${actId}/${currentImg}`);
+                } catch (_) {
+                  bytes = await api.getMinigameBytes(currentImg);
+                }
+                if (bytes && bytes.length > 0 && isSwfMagicBytes(bytes)) {
+                  const slotPlayer = ruffleFactory.createPlayer();
+                  slotPlayer.style.display = "block";
+                  slotPlayer.style.width = "100%";
+                  slotPlayer.style.height = "100%";
+                  slotPlayer.style.pointerEvents = "none";
+                  placedSwfWrap.appendChild(slotPlayer);
+                  extraPlayerInstances.push(slotPlayer);
+                  await slotPlayer.load({
+                    data: new Uint8Array(bytes),
+                    base: `inti://localhost/minigames/${encodeURIComponent(actId)}/`,
+                    autoplay: "on",
+                    backgroundColor: null,
+                    wmode: "transparent",
+                    letterbox: "on",
+                  });
+                }
+              } catch (err) {
+                console.warn("Error rendering placed SWF in slot:", err);
+                targetSlotEl.classList.remove("solved-graphic");
+                targetSlotEl.classList.add("solved-text");
+                if (labelEl) {
+                  labelEl.style.display = "";
+                  labelEl.textContent = tokenToPlace.label;
+                  labelEl.classList.remove("hidden");
                 }
               }
-            } catch (err) {
-              console.warn("Error rendering placed SWF in slot:", err);
-            }
-          })();
+            })();
+          }
         }
       }
 
-      const placedBtn = document.getElementById(selectedTokenData.id);
+      const placedBtn = document.getElementById(tokenToPlace.id);
       if (placedBtn) {
         placedBtn.classList.remove("selected");
         placedBtn.classList.add("placed");
@@ -1585,41 +1808,240 @@ async function renderDragDropGame(
       }
 
       if (feedbackEl) {
-        feedbackEl.textContent = `¡Correcto! ${activeTarget.solvedText}`;
+        feedbackEl.textContent = `¡Correcto! ${matchedTarget.solvedText}`;
       }
 
-      selectedTokenData = null;
+      if (selectedTokenData?.id === tokenToPlace.id) {
+        selectedTokenData = null;
+      }
 
       if (matches >= targets.length) {
         setTimeout(() => celebEl?.classList.remove("hidden"), 500);
       }
     } else {
       playChime(false);
-      slot.classList.add("shake");
-      setTimeout(() => slot.classList.remove("shake"), 450);
+      if (stageBoard) {
+        stageBoard.classList.remove("shake-wrong");
+        void stageBoard.offsetWidth;
+        stageBoard.classList.add("shake-wrong");
+        setTimeout(() => stageBoard.classList.remove("shake-wrong"), 420);
+      }
       if (feedbackEl) {
-        feedbackEl.textContent = `La ficha "${selectedTokenData.label}" no corresponde a esta casilla. ¡Prueba en otra!`;
+        feedbackEl.textContent = `La ficha "${tokenToPlace.label}" no corresponde a esa zona del dibujo. ¡Prueba en otro lugar!`;
       }
     }
-  };
+  }
 
-  targetSlots.forEach((slot) => {
-    slot.addEventListener("click", () => checkPlacement(slot));
+  // Arrastre personalizado centrado exclusivamente en la imagen (pointerdown / pointermove / pointerup)
+  let suppressNextClick = false;
+  let dragCleanupCurrent: (() => void) | null = null;
 
-    slot.addEventListener("dragover", (e) => {
+  tokenBtns.forEach((btn) => {
+    const tokenId = btn.dataset.tokenId;
+    const tokenData = shuffledTokens.find((t) => t.id === tokenId) || null;
+    const mediaEl = btn.querySelector<HTMLElement>(".dd-token-media");
+    const spacerEl = btn.querySelector<HTMLElement>(".dd-token-media-spacer");
+
+    btn.addEventListener("click", () => {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        return;
+      }
+      if (btn.classList.contains("placed") || !tokenData) return;
+      tokenBtns.forEach((b) => b.classList.remove("selected"));
+      btn.classList.add("selected");
+      selectedTokenData = tokenData;
+      if (tokenData.audio) {
+        playAudioFile(tokenData.audio, actId);
+      }
+      if (feedbackEl) {
+        feedbackEl.textContent = `Ficha seleccionada: "${tokenData.label}". Arrastra su imagen o haz clic en su lugar del dibujo.`;
+      }
+    });
+
+    const dragTriggerEl: HTMLElement = mediaEl || btn;
+
+    dragTriggerEl.addEventListener("pointerdown", (e: PointerEvent) => {
+      if (e.button !== 0 || btn.classList.contains("placed") || !tokenData) return;
+      if (dragCleanupCurrent) dragCleanupCurrent();
+
       e.preventDefault();
-      slot.classList.add("highlight");
-    });
+      e.stopPropagation();
 
-    slot.addEventListener("dragleave", () => {
-      slot.classList.remove("highlight");
-    });
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let isDragging = false;
 
-    slot.addEventListener("drop", (e) => {
-      e.preventDefault();
-      slot.classList.remove("highlight");
-      checkPlacement(slot);
+      let dragWidth = tokenData.trayW;
+      let dragHeight = tokenData.trayH;
+      let dragLeft = 0;
+      let dragTop = 0;
+      let floatingClone: HTMLElement | null = null;
+      let floatingMode: "img-clone" | "swf-fixed" | "text-chip" = "swf-fixed";
+
+      const thumbImg = mediaEl?.querySelector<HTMLImageElement>("img.dd-token-thumb");
+
+      const updateFloatingPosition = (clientX: number, clientY: number) => {
+        dragLeft = clientX - dragWidth / 2;
+        dragTop = clientY - dragHeight / 2;
+        const targetEl = floatingMode === "swf-fixed" ? mediaEl : floatingClone;
+        if (targetEl) {
+          targetEl.style.left = `${dragLeft}px`;
+          targetEl.style.top = `${dragTop}px`;
+        }
+      };
+
+      const startDragVisual = (clientX: number, clientY: number) => {
+        isDragging = true;
+        document.body.classList.add("dd-dragging-active");
+        btn.classList.add("is-dragging-token");
+
+        if (mediaEl && thumbImg && thumbImg.getAttribute("src")) {
+          floatingMode = "img-clone";
+          const imgRect = thumbImg.getBoundingClientRect();
+          dragWidth = imgRect.width > 4 ? imgRect.width : tokenData.trayW;
+          dragHeight = imgRect.height > 4 ? imgRect.height : tokenData.trayH;
+
+          const clone = document.createElement("img");
+          clone.src = thumbImg.src;
+          clone.className = "dd-drag-floating-img";
+          clone.draggable = false;
+          clone.style.width = `${dragWidth}px`;
+          clone.style.height = `${dragHeight}px`;
+          document.body.appendChild(clone);
+          floatingClone = clone;
+          thumbImg.style.opacity = "0.22";
+        } else if (mediaEl) {
+          floatingMode = "swf-fixed";
+          const mRect = mediaEl.getBoundingClientRect();
+          dragWidth = mRect.width > 4 ? mRect.width : tokenData.trayW;
+          dragHeight = mRect.height > 4 ? mRect.height : tokenData.trayH;
+          if (spacerEl) {
+            spacerEl.style.width = `${dragWidth}px`;
+            spacerEl.style.height = `${dragHeight}px`;
+            spacerEl.style.display = "inline-block";
+          }
+          mediaEl.style.width = `${dragWidth}px`;
+          mediaEl.style.height = `${dragHeight}px`;
+          mediaEl.classList.add("is-dragging-media");
+        } else {
+          floatingMode = "text-chip";
+          const chip = document.createElement("span");
+          chip.className = "dd-drag-floating-chip";
+          chip.textContent = tokenData.label;
+          document.body.appendChild(chip);
+          const cRect = chip.getBoundingClientRect();
+          dragWidth = cRect.width || 90;
+          dragHeight = cRect.height || 30;
+          floatingClone = chip;
+        }
+
+        updateFloatingPosition(clientX, clientY);
+        if (feedbackEl) {
+          feedbackEl.textContent = `Colocando "${tokenData.label}" sobre el dibujo...`;
+        }
+      };
+
+      const finishVisualCleanup = () => {
+        document.body.classList.remove("dd-dragging-active");
+        btn.classList.remove("is-dragging-token");
+        if (thumbImg) thumbImg.style.opacity = "";
+        if (spacerEl) spacerEl.style.display = "";
+        if (mediaEl) {
+          mediaEl.classList.remove("is-dragging-media");
+          mediaEl.style.left = "";
+          mediaEl.style.top = "";
+          mediaEl.style.width = `${tokenData.trayW}px`;
+          mediaEl.style.height = `${tokenData.trayH}px`;
+        }
+        if (floatingClone && floatingClone.parentNode) {
+          floatingClone.parentNode.removeChild(floatingClone);
+        }
+        floatingClone = null;
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerCancel);
+        if (dragCleanupCurrent === finishVisualCleanup) {
+          dragCleanupCurrent = null;
+        }
+        if (activeDragCleanup === finishVisualCleanup) {
+          activeDragCleanup = null;
+        }
+      };
+
+      const onPointerMove = (moveEv: PointerEvent) => {
+        if (!isDragging) {
+          const dx = moveEv.clientX - startX;
+          const dy = moveEv.clientY - startY;
+          if (Math.hypot(dx, dy) < 4) return;
+          startDragVisual(moveEv.clientX, moveEv.clientY);
+        } else {
+          updateFloatingPosition(moveEv.clientX, moveEv.clientY);
+        }
+      };
+
+      const onPointerUp = (upEv: PointerEvent) => {
+        const wasDragging = isDragging;
+        const dropCenterX = wasDragging ? dragLeft + dragWidth / 2 : upEv.clientX;
+        const dropCenterY = wasDragging ? dragTop + dragHeight / 2 : upEv.clientY;
+        finishVisualCleanup();
+
+        if (!wasDragging) {
+          // Clic simple en la imagen: seleccionar la ficha igual que al pulsar el botón
+          if (!btn.classList.contains("placed")) {
+            suppressNextClick = true;
+            setTimeout(() => { suppressNextClick = false; }, 0);
+            tokenBtns.forEach((b) => b.classList.remove("selected"));
+            btn.classList.add("selected");
+            selectedTokenData = tokenData;
+            if (tokenData.audio) playAudioFile(tokenData.audio, actId);
+            if (feedbackEl) {
+              feedbackEl.textContent = `Ficha seleccionada: "${tokenData.label}". Arrastra su imagen o haz clic en su lugar del dibujo.`;
+            }
+          }
+          return;
+        }
+
+        suppressNextClick = true;
+        setTimeout(() => { suppressNextClick = false; }, 0);
+
+        if (targetsLayer) {
+          const rect = targetsLayer.getBoundingClientRect();
+          if (
+            dropCenterX >= rect.left &&
+            dropCenterX <= rect.right &&
+            dropCenterY >= rect.top &&
+            dropCenterY <= rect.bottom
+          ) {
+            const stageX = ((dropCenterX - rect.left) / rect.width) * stageWidth;
+            const stageY = ((dropCenterY - rect.top) / rect.height) * stageHeight;
+            evaluatePlacementAtStagePoint(stageX, stageY, tokenData);
+          }
+        }
+      };
+
+      const onPointerCancel = () => {
+        finishVisualCleanup();
+      };
+
+      dragCleanupCurrent = finishVisualCleanup;
+      activeDragCleanup = finishVisualCleanup;
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerCancel);
     });
+  });
+
+  // Clic en el tablero (accesibilidad alternativa tras seleccionar ficha)
+  targetsLayer?.addEventListener("click", (e) => {
+    if (!selectedTokenData) {
+      if (feedbackEl) feedbackEl.textContent = "¡Arrastra primero una imagen de la bandeja inferior hacia el dibujo!";
+      return;
+    }
+    const rect = targetsLayer.getBoundingClientRect();
+    const stageX = ((e.clientX - rect.left) / rect.width) * stageWidth;
+    const stageY = ((e.clientY - rect.top) / rect.height) * stageHeight;
+    evaluatePlacementAtStagePoint(stageX, stageY, selectedTokenData);
   });
 
   document.getElementById("dd-btn-reset")?.addEventListener("click", () => {
@@ -1731,10 +2153,10 @@ function renderBoardGame(
             <div class="bga-space bga-space-${sc.typeClass} ${sc.num === 1 ? "has-player" : ""}" data-space="${sc.num}" id="space-${sc.num}" title="${esc(sc.label)}">
               ${
                 sc.stopData?.image
-                  ? `<img src="inti://localhost/minigames/${encodeURIComponent(actId)}/${esc(sc.stopData.image)}"
+                  ? `<img src="inti://localhost/minigames/${encodeURIComponent(actId)}/${encodeURIComponent(sc.stopData.image)}"
+                          data-img-file="${esc(sc.stopData.image)}"
                           alt=""
-                          class="bga-space-thumb"
-                          onerror="if (!this.dataset.retry1) { this.dataset.retry1='1'; this.src='inti://localhost/media/images/${esc(sc.stopData.image)}'; } else if (!this.dataset.retry2) { this.dataset.retry2='1'; this.src='inti://localhost/minigames/${esc(sc.stopData.image)}'; } else { this.style.display='none'; }" />`
+                          class="bga-space-thumb" />`
                   : `<span class="bga-space-icon">${sc.icon}</span>`
               }
               <span class="bga-space-label">${esc(sc.label)}</span>
@@ -1767,7 +2189,7 @@ function renderBoardGame(
       <!-- CELEBRACIÓN FINAL -->
       <div class="match-celebration hidden" id="bga-celebration">
         <div class="match-celeb-content">
-          <span class="celeb-icon">🏆</span>
+          <div class="encarta-green-check-badge">✓</div>
           <h3>¡Felicidades, llegaste a la Meta!</h3>
           <p>Has completado el recorrido por el tablero ganando <strong id="bga-final-stars">0</strong> estrellas.</p>
           <button class="mg-play-again-btn" id="bga-btn-replay">Jugar otra partida</button>
@@ -1775,6 +2197,8 @@ function renderBoardGame(
       </div>
     </div>
   `;
+
+  wireResilientImages(container, actId);
 
   const rollBtn = document.getElementById("bga-btn-roll") as HTMLButtonElement | null;
   const diceDisplay = document.getElementById("bga-dice-display");
@@ -2112,7 +2536,7 @@ async function renderZflFlash(
           <h3 class="zfl-title">🔍 ${esc(title)}</h3>
           <span class="zfl-tag">Visor interactivo con capas y zoom</span>
         </div>
-        <div class="ruffle-container" id="ruffle-zfl-container"></div>
+        <div class="ruffle-container panorama-stage" id="ruffle-zfl-container" style="width: 100%; height: 460px; min-height: 460px; display: block;"></div>
         <div class="zfl-footer">
           <p>💡 Usa los controles táctiles o de rueda del ratón para ampliar y navegar por las estructuras oracionales.</p>
         </div>
@@ -2123,8 +2547,9 @@ async function renderZflFlash(
     const ruffleFactory = (window as any).RufflePlayer?.newest?.();
     if (ruffleFactory) {
       const player = ruffleFactory.createPlayer();
+      player.style.display = "block";
       player.style.width = "100%";
-      player.style.height = "100%";
+      player.style.height = "460px";
       ruffleBox.appendChild(player);
       activePlayerInstance = player;
 
@@ -2151,20 +2576,46 @@ async function renderZflFlash(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 6. MOTOR NATIVO MATCHGAME
+// 6. MOTOR NATIVO MATCHGAME (Multi-nivel, imágenes/SWF y audio Blob .ogg)
 // ─────────────────────────────────────────────────────────────────────────────
+
+function formatClockSwfFallback(swfName: string): string {
+  const m = swfName.match(/^(\d{2})(\d{2})_(?:digital|clock)\.swf$/i);
+  if (m) return `${m[1]}:${m[2]}`;
+  return swfName.replace(/\.swf$/i, "").replace(/_/g, " ");
+}
+
+function renderMatchMediaHtml(mediaFile: string, actId: string): string {
+  const clean = mediaFile.trim();
+  if (!clean) return "";
+  if (clean.toLowerCase().endsWith(".swf")) {
+    return `<div class="match-swf-preview" data-swf="${esc(clean)}" data-fallback="${esc(formatClockSwfFallback(clean))}"></div>`;
+  }
+  return `<img src="inti://localhost/minigames/${encodeURIComponent(actId)}/${encodeURIComponent(clean)}" data-img-file="${esc(clean)}" alt="" class="match-card-img" />`;
+}
 
 function renderNativeMatchGame(
   doc: Document,
   friendlyName: string,
   container: HTMLElement,
-  item: MinigameItem
+  item: MinigameItem,
+  slideIdx = 0,
+  roundIdx = 0
 ) {
   const actId = item.filename.replace(/\.[^/.]+$/, "").split("/").pop() || "";
-  const captionEl = doc.querySelector("slide caption body") || doc.querySelector("toptext text");
-  const rawInstruction = captionEl?.textContent || "Conecta cada elemento con su pareja correspondiente.";
+  const slideNodes = Array.from(doc.querySelectorAll("slide"));
+  const activeSlide = slideNodes[slideIdx] || slideNodes[0] || doc;
+
+  const captionEl =
+    activeSlide.querySelector("caption body") ||
+    doc.querySelector("slide caption body") ||
+    doc.querySelector("toptext text");
+  const rawInstruction = captionEl?.textContent || "Relaciona cada elemento con su pareja correspondiente.";
   const instructions = cleanHtmlTags(rawInstruction);
   const title = item.title && !item.title.includes("(") ? item.title : cleanFriendly(friendlyName);
+
+  const rawPerBucket = parseInt((activeSlide as Element).getAttribute?.("itemsperbucket") || "10", 10) || 10;
+  const itemsPerRound = Math.max(4, Math.min(10, rawPerBucket));
 
   interface MatchPair {
     id: string;
@@ -2180,8 +2631,8 @@ function renderNativeMatchGame(
     isBotAudio: boolean;
   }
 
-  const pairs: MatchPair[] = [];
-  const items = doc.querySelectorAll("items item");
+  const allPairs: MatchPair[] = [];
+  const items = activeSlide.querySelectorAll("items item");
 
   items.forEach((it, idx) => {
     const id = it.getAttribute("id") || String(idx);
@@ -2198,26 +2649,26 @@ function renderNativeMatchGame(
     const botTitle = cleanHtmlTags(botEl?.querySelector("caption title")?.textContent || "");
     const botBody = cleanHtmlTags(botEl?.querySelector("caption body")?.textContent || "");
 
-    const isTopAudio = !!topAudio && (!topTitle || topTitle.toLowerCase().includes("elemento"));
+    const isTopAudio = !!topAudio && !topImg && (!topTitle || topTitle.toLowerCase().includes("elemento"));
     const finalTopTitle = isTopAudio
-      ? `▶ Escuchar sonido ${idx + 1}`
+      ? `Sonido ${idx + 1}`
       : (topTitle || topBody || (topImg ? "" : `Elemento ${idx + 1}`));
 
-    const isBotAudio = !!botAudio && (!botTitle || botTitle.toLowerCase().includes("definición"));
+    const isBotAudio = !!botAudio && !botImg && (!botTitle || botTitle.toLowerCase().includes("definición"));
     const finalBotTitle = isBotAudio
-      ? `▶ Escuchar sonido ${idx + 1}`
+      ? `Sonido ${idx + 1}`
       : (botTitle || botBody || (botImg ? "" : `Definición ${idx + 1}`));
 
     if (finalTopTitle || topImg || finalBotTitle || botImg || topAudio || botAudio) {
-      pairs.push({
+      allPairs.push({
         id,
         topTitle: finalTopTitle,
-        topBody: topTitle && topBody && !isTopAudio ? topBody : "",
+        topBody: topTitle && topBody && !isTopAudio ? topBody : (topBody || ""),
         topImg,
         topAudio,
         isTopAudio,
         botTitle: finalBotTitle,
-        botBody: botTitle && botBody && !isBotAudio ? botBody : "",
+        botBody: botTitle && botBody && !isBotAudio ? botBody : (botBody || ""),
         botImg,
         botAudio,
         isBotAudio,
@@ -2225,7 +2676,7 @@ function renderNativeMatchGame(
     }
   });
 
-  if (pairs.length === 0) {
+  if (allPairs.length === 0) {
     container.innerHTML = `
       <div class="mg-info-view">
         <h3>${esc(title)}</h3>
@@ -2235,111 +2686,248 @@ function renderNativeMatchGame(
     return;
   }
 
+  const totalRounds = Math.max(1, Math.ceil(allPairs.length / itemsPerRound));
+  const safeRound = Math.max(0, Math.min(roundIdx, totalRounds - 1));
+  const pairs = allPairs.slice(safeRound * itemsPerRound, (safeRound + 1) * itemsPerRound);
   const shuffledRight = [...pairs].sort(() => Math.random() - 0.5);
 
+  const topHasVisualOrAudio = pairs.some((p) => Boolean(p.topImg) || p.isTopAudio);
+  const botHasVisualOrAudio = pairs.some((p) => Boolean(p.botImg) || p.isBotAudio);
+  const topCols = topHasVisualOrAudio ? Math.min(5, Math.max(3, Math.ceil(pairs.length / 2))) : 2;
+  const botCols = botHasVisualOrAudio ? Math.min(5, Math.max(3, Math.ceil(pairs.length / 2))) : (pairs.length > 6 ? 2 : 1);
+
+  const levelTabsHtml =
+    slideNodes.length > 1 || totalRounds > 1
+      ? `<div class="match-levels-bar">
+           ${
+             slideNodes.length > 1
+               ? slideNodes
+                   .map(
+                     (_, i) =>
+                       `<button type="button" class="match-level-btn ${i === slideIdx ? "active" : ""}" data-level="${i}">Nivel ${i + 1}</button>`
+                   )
+                   .join("")
+               : ""
+           }
+           ${
+             totalRounds > 1
+               ? Array.from({ length: totalRounds })
+                   .map(
+                     (_, r) =>
+                       `<button type="button" class="match-round-btn ${r === safeRound ? "active" : ""}" data-round="${r}">Ronda ${r + 1}</button>`
+                   )
+                   .join("")
+               : ""
+           }
+         </div>`
+      : "";
+
   container.innerHTML = `
-    <div class="match-game-layout">
-      <div class="mg-game-header">
-        <p class="mg-instructions">🎯 ${esc(instructions)}</p>
-        <div class="mg-score-tracker">
-          <span class="mg-score-badge">Aciertos: <strong id="mg-match-score">0</strong> / ${pairs.length}</span>
-          <span class="mg-score-badge">Intentos: <strong id="mg-match-tries">0</strong></span>
-        </div>
+    <div class="match-game-layout encarta-purple-game match-compact-layout">
+      <div class="mg-game-header encarta-purple-bar">
+        <p class="mg-instructions">${esc(instructions)}</p>
+        ${levelTabsHtml}
       </div>
 
-      <div class="match-columns-grid">
-        <div class="match-col left-col">
-          <h4 class="match-col-header">Términos</h4>
-          ${pairs
-            .map(
-              (p) => `
-            <div class="match-card match-left" data-pair-id="${esc(p.id)}" data-id="${esc(p.id)}" ${p.topAudio ? `data-audio="${esc(p.topAudio)}"` : ""} tabindex="0">
-              ${
-                p.topImg
-                  ? `<img src="inti://localhost/minigames/${encodeURIComponent(actId)}/${esc(p.topImg)}" alt="" class="match-card-img" onerror="if (!this.dataset.retry1) { this.dataset.retry1='1'; this.src='inti://localhost/media/images/${esc(p.topImg)}'; } else if (!this.dataset.retry2) { this.dataset.retry2='1'; this.src='inti://localhost/minigames/${esc(p.topImg)}'; } else { this.style.display='none'; }" />`
-                  : ""
-              }
-              ${
-                p.isTopAudio
-                  ? `
-                <div class="match-audio-card-content">
-                  <button type="button" class="match-audio-prominent-btn" data-audio="${esc(p.topAudio)}" title="Escuchar sonido">
-                    <span class="match-audio-icon">🔊</span>
-                    <span>${esc(p.topTitle)}</span>
-                  </button>
-                </div>
-              `
-                  : `
-                <div class="match-card-audio-row">
-                  ${p.topTitle ? `<strong class="match-card-title">${esc(p.topTitle)}</strong>` : ""}
-                  ${p.topAudio ? `<button class="match-audio-btn" data-audio="${esc(p.topAudio)}" title="Escuchar sonido">🔊</button>` : ""}
-                </div>
-              `
-              }
-              ${p.topBody ? `<small class="match-card-hint">${esc(p.topBody)}</small>` : ""}
-            </div>
-          `
-            )
-            .join("")}
+      <div class="match-classic-board">
+        <!-- FILA SUPERIOR: Elementos visuales/sonoros/términos + recuadro de vista previa a la derecha -->
+        <div class="match-tier match-tier-top">
+          <div class="match-bucket-grid ${topHasVisualOrAudio ? "is-visual-grid" : "is-text-grid"}"
+               style="grid-template-columns: repeat(${topCols}, minmax(0, 1fr));">
+            ${pairs
+              .map(
+                (p) => `
+              <div class="match-card match-left ${p.isTopAudio ? "match-audio-tile" : ""}"
+                   data-pair-id="${esc(p.id)}"
+                   data-id="${esc(p.id)}"
+                   ${p.topAudio ? `data-audio="${esc(p.topAudio)}"` : ""}
+                   title="${esc(p.topTitle || p.topBody || "Seleccionar")}"
+                   tabindex="0">
+                ${p.topImg ? renderMatchMediaHtml(p.topImg, actId) : ""}
+                ${
+                  p.isTopAudio
+                    ? `<button type="button" class="match-audio-speaker-tile" data-audio="${esc(p.topAudio)}" title="Escuchar sonido">
+                         <span class="speaker-glyph">🔊</span>
+                       </button>`
+                    : p.topTitle
+                    ? `<span class="match-tile-text">${esc(p.topTitle)}</span>`
+                    : ""
+                }
+                ${!p.isTopAudio && p.topAudio ? `<span class="match-mini-audio-badge" title="Tiene audio">🔊</span>` : ""}
+              </div>`
+              )
+              .join("")}
+          </div>
+
+          <div class="match-tier-arrow" aria-hidden="true">➔</div>
+
+          <div class="match-preview-box" id="match-top-preview">
+            <span class="match-preview-placeholder">Selecciona un elemento</span>
+          </div>
         </div>
 
-        <div class="match-col right-col">
-          <h4 class="match-col-header">Definiciones / Respuestas</h4>
-          ${shuffledRight
-            .map(
-              (p) => `
-            <div class="match-card match-right" data-pair-id="${esc(p.id)}" data-id="${esc(p.id)}" ${p.botAudio ? `data-audio="${esc(p.botAudio)}"` : ""} tabindex="0">
-              ${
-                p.botImg
-                  ? `<img src="inti://localhost/minigames/${encodeURIComponent(actId)}/${esc(p.botImg)}" alt="" class="match-card-img" onerror="if (!this.dataset.retry1) { this.dataset.retry1='1'; this.src='inti://localhost/media/images/${esc(p.botImg)}'; } else if (!this.dataset.retry2) { this.dataset.retry2='1'; this.src='inti://localhost/minigames/${esc(p.botImg)}'; } else { this.style.display='none'; }" />`
-                  : ""
-              }
-              ${
-                p.isBotAudio
-                  ? `
-                <div class="match-audio-card-content">
-                  <button type="button" class="match-audio-prominent-btn" data-audio="${esc(p.botAudio)}" title="Escuchar sonido">
-                    <span class="match-audio-icon">🔊</span>
-                    <span>${esc(p.botTitle)}</span>
-                  </button>
-                </div>
-              `
-                  : `
-                <div class="match-card-audio-row">
-                  ${p.botTitle ? `<span class="match-card-desc">${esc(p.botTitle)}</span>` : ""}
-                  ${p.botAudio ? `<button class="match-audio-btn" data-audio="${esc(p.botAudio)}" title="Escuchar sonido">🔊</button>` : ""}
-                </div>
-              `
-              }
-              ${p.botBody ? `<small class="match-card-hint">${esc(p.botBody)}</small>` : ""}
-            </div>
-          `
-            )
-            .join("")}
+        <div class="match-tier-divider"></div>
+
+        <!-- FILA INFERIOR: Parejas en 2 columnas limpias (o cuadrícula visual) + recuadro resuelto a la derecha -->
+        <div class="match-tier match-tier-bottom">
+          <div class="match-bucket-grid ${botHasVisualOrAudio ? "is-visual-grid" : "is-text-grid"}"
+               style="grid-template-columns: repeat(${botCols}, minmax(0, 1fr));">
+            ${shuffledRight
+              .map(
+                (p) => `
+              <div class="match-card match-right ${p.isBotAudio ? "match-audio-tile" : ""} ${!botHasVisualOrAudio ? "match-text-pill" : ""}"
+                   data-pair-id="${esc(p.id)}"
+                   data-id="${esc(p.id)}"
+                   ${p.botAudio ? `data-audio="${esc(p.botAudio)}"` : ""}
+                   title="${esc(p.botTitle || p.botBody || "Seleccionar")}"
+                   tabindex="0">
+                ${p.botImg ? renderMatchMediaHtml(p.botImg, actId) : ""}
+                ${
+                  p.isBotAudio
+                    ? `<button type="button" class="match-audio-speaker-tile" data-audio="${esc(p.botAudio)}" title="Escuchar sonido">
+                         <span class="speaker-glyph">🔊</span>
+                       </button>`
+                    : p.botTitle
+                    ? `<span class="match-tile-text">${esc(p.botTitle)}</span>`
+                    : ""
+                }
+                ${!p.isBotAudio && p.botAudio ? `<span class="match-mini-audio-badge" title="Tiene audio">🔊</span>` : ""}
+              </div>`
+              )
+              .join("")}
+          </div>
+
+          <div class="match-tier-arrow" aria-hidden="true">➔</div>
+
+          <div class="match-preview-box" id="match-bot-preview">
+            <span class="match-preview-placeholder">Empareja su respuesta</span>
+          </div>
         </div>
+
+        <!-- Insignia flotante de acierto (como en 07.1_resultado.png) -->
+        <div class="match-check-flash hidden" id="match-check-flash">✓</div>
+      </div>
+
+      <div class="encarta-purple-footer">
+        <div class="dd-purple-score">
+          Puntuación: <strong id="mg-match-score">0</strong> aciertos / <strong id="mg-match-tries">0</strong> intentos
+          <span class="match-round-counter">(${pairs.length} parejas${totalRounds > 1 ? ` · Ronda ${safeRound + 1}/${totalRounds}` : ""})</span>
+        </div>
+        <button type="button" class="encarta-purple-reset-btn" id="mg-btn-reset-match">Nuevo intento</button>
       </div>
 
       <div class="match-celebration hidden" id="match-celebration">
         <div class="match-celeb-content">
-          <span class="celeb-icon">🎉</span>
-          <h3>¡Excelente trabajo!</h3>
-          <p>Has completado correctamente toda la actividad interactiva.</p>
-          <button class="mg-play-again-btn" id="mg-btn-play-again">Volver a jugar</button>
+          <div class="encarta-green-check-badge">✓</div>
+          <h3>¡Enhorabuena!</h3>
+          <p>Has completado correctamente ${totalRounds > 1 ? `la ronda ${safeRound + 1}` : "toda la actividad interactiva"}.</p>
+          <div class="match-celeb-actions">
+            ${
+              safeRound < totalRounds - 1
+                ? `<button type="button" class="encarta-purple-reset-btn" id="mg-btn-next-round">Siguiente ronda ➔</button>`
+                : ""
+            }
+            <button type="button" class="encarta-purple-reset-btn" id="mg-btn-play-again">Nuevo intento</button>
+          </div>
         </div>
       </div>
     </div>
   `;
 
-  // Botones de audio
-  container.querySelectorAll<HTMLButtonElement>(".match-audio-btn, .match-audio-prominent-btn").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const audioFile = btn.dataset.audio;
-      if (audioFile) {
-        playAudioFile(audioFile, actId);
+  wireResilientImages(container, actId);
+
+  const mountSwfInside = async (box: HTMLElement, swfFile: string, fallbackLabel: string) => {
+    const ruffleFactory = (window as any).RufflePlayer?.newest?.();
+    try {
+      let bytes: number[] | null = null;
+      try {
+        bytes = await api.getMinigameBytes(`${actId}/${swfFile}`);
+      } catch (_) {
+        try {
+          bytes = await api.getMinigameBytes(swfFile);
+        } catch (_) {
+          bytes = null;
+        }
       }
+      if (bytes && bytes.length > 0 && isSwfMagicBytes(bytes) && ruffleFactory) {
+        const player = ruffleFactory.createPlayer();
+        player.style.display = "block";
+        player.style.width = "100%";
+        player.style.height = "100%";
+        player.style.pointerEvents = "none";
+        box.appendChild(player);
+        extraPlayerInstances.push(player);
+        await player.load({
+          data: new Uint8Array(bytes),
+          base: `inti://localhost/minigames/${encodeURIComponent(actId)}/`,
+          autoplay: "on",
+          backgroundColor: null,
+          wmode: "transparent",
+          letterbox: "on",
+        });
+        return;
+      }
+    } catch (_) {}
+    box.innerHTML = `<span class="match-swf-fallback-badge">${esc(fallbackLabel)}</span>`;
+  };
+
+  container.querySelectorAll<HTMLElement>(".match-swf-preview").forEach((box) => {
+    const swfFile = box.dataset.swf;
+    const fallbackLabel = box.dataset.fallback || "";
+    if (swfFile) mountSwfInside(box, swfFile, fallbackLabel);
+  });
+
+  // Cambio de nivel o ronda
+  container.querySelectorAll<HTMLButtonElement>(".match-level-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const nextLvl = parseInt(btn.dataset.level || "0", 10);
+      renderNativeMatchGame(doc, friendlyName, container, item, nextLvl, 0);
     });
   });
+
+  container.querySelectorAll<HTMLButtonElement>(".match-round-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const nextRound = parseInt(btn.dataset.round || "0", 10);
+      renderNativeMatchGame(doc, friendlyName, container, item, slideIdx, nextRound);
+    });
+  });
+
+  const topPreviewEl = document.getElementById("match-top-preview");
+  const botPreviewEl = document.getElementById("match-bot-preview");
+  const checkFlashEl = document.getElementById("match-check-flash");
+
+  function renderPreview(box: HTMLElement | null, p: MatchPair, side: "top" | "bot") {
+    if (!box) return;
+    const img = side === "top" ? p.topImg : p.botImg;
+    const titleTxt = side === "top" ? p.topTitle : p.botTitle;
+    const bodyTxt = side === "top" ? p.topBody : p.botBody;
+    const audioFile = side === "top" ? p.topAudio : p.botAudio;
+    const isAudioOnly = side === "top" ? p.isTopAudio : p.isBotAudio;
+
+    if (isAudioOnly) {
+      box.innerHTML = `
+        <div class="match-preview-audio-card">
+          <span class="match-preview-speaker-big">🔊</span>
+          <span class="match-preview-audio-label">${esc(titleTxt)}</span>
+        </div>`;
+      return;
+    }
+
+    box.innerHTML = `
+      <div class="match-preview-inner">
+        ${img ? renderMatchMediaHtml(img, actId) : ""}
+        ${titleTxt ? `<strong class="match-preview-title">${esc(titleTxt)}</strong>` : ""}
+        ${bodyTxt && bodyTxt !== titleTxt ? `<small class="match-preview-body">${esc(bodyTxt)}</small>` : ""}
+        ${audioFile ? `<span class="match-preview-sound-tag">🔊 Reproduciendo audio</span>` : ""}
+      </div>
+    `;
+    wireResilientImages(box, actId);
+    box.querySelectorAll<HTMLElement>(".match-swf-preview").forEach((swfBox) => {
+      const swfFile = swfBox.dataset.swf;
+      const fb = swfBox.dataset.fallback || "";
+      if (swfFile) mountSwfInside(swfBox, swfFile, fb);
+    });
+  }
 
   let selectedLeft: HTMLElement | null = null;
   let matches = 0;
@@ -2361,6 +2949,14 @@ function renderNativeMatchGame(
       leftCards.forEach((c) => c.classList.remove("selected"));
       card.classList.add("selected");
       selectedLeft = card;
+
+      const pair = pairs.find((p) => p.id === card.dataset.pairId);
+      if (pair) {
+        renderPreview(topPreviewEl, pair, "top");
+        if (botPreviewEl) {
+          botPreviewEl.innerHTML = `<span class="match-preview-placeholder">Elige su pareja abajo</span>`;
+        }
+      }
     });
   });
 
@@ -2372,8 +2968,8 @@ function renderNativeMatchGame(
       }
 
       if (!selectedLeft) {
-        container.querySelector(".left-col")?.classList.add("col-pulse");
-        setTimeout(() => container.querySelector(".left-col")?.classList.remove("col-pulse"), 400);
+        container.querySelector(".match-tier-top .match-bucket-grid")?.classList.add("col-pulse");
+        setTimeout(() => container.querySelector(".match-tier-top .match-bucket-grid")?.classList.remove("col-pulse"), 400);
         return;
       }
 
@@ -2388,12 +2984,22 @@ function renderNativeMatchGame(
         selectedLeft.classList.remove("selected");
         selectedLeft.classList.add("matched");
         card.classList.add("matched");
+
+        const pair = pairs.find((p) => p.id === rightPairId);
+        if (pair) {
+          renderPreview(botPreviewEl, pair, "bot");
+        }
+        if (checkFlashEl) {
+          checkFlashEl.classList.remove("hidden");
+          setTimeout(() => checkFlashEl.classList.add("hidden"), 750);
+        }
+
         selectedLeft = null;
         matches++;
 
         if (scoreEl) scoreEl.textContent = String(matches);
         if (matches === pairs.length) {
-          setTimeout(() => celebEl?.classList.remove("hidden"), 500);
+          setTimeout(() => celebEl?.classList.remove("hidden"), 450);
         }
       } else {
         playChime(false);
@@ -2410,8 +3016,14 @@ function renderNativeMatchGame(
     });
   });
 
+  document.getElementById("mg-btn-reset-match")?.addEventListener("click", () => {
+    renderNativeMatchGame(doc, friendlyName, container, item, slideIdx, safeRound);
+  });
   document.getElementById("mg-btn-play-again")?.addEventListener("click", () => {
-    renderNativeMatchGame(doc, friendlyName, container, item);
+    renderNativeMatchGame(doc, friendlyName, container, item, slideIdx, safeRound);
+  });
+  document.getElementById("mg-btn-next-round")?.addEventListener("click", () => {
+    renderNativeMatchGame(doc, friendlyName, container, item, slideIdx, safeRound + 1);
   });
 }
 

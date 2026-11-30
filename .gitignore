@@ -33,3 +33,4 @@ src-tauri/gen/
 # Iconos binarios generados (el .c fuente es suficiente; los iconos se regeneran)
 # src-tauri/icons/*.ico y *.icns los ignoramos si son placeholders
 
+referencias_visuales/

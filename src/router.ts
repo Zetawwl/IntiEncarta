@@ -2,9 +2,10 @@
 
 export type Route =
   | { name: "home" }
-  | { name: "world"; id: string }
+  | { name: "world"; id: string; area?: string }
   | { name: "category"; id: string; worldId: string }
   | { name: "article"; id: string }
+  | { name: "minigame"; id: string; articleId?: string }
   | { name: "search"; query: string };
 
 type RouteHandler = (route: Route) => void;
@@ -37,8 +38,14 @@ class Router {
     const h = hash.replace(/^#/, "") || "/";
     if (h === "/" || h === "") return { name: "home" };
 
-    const m_world = h.match(/^\/world\/([^/?#]+)$/);
-    if (m_world) return { name: "world", id: decodeURIComponent(m_world[1]) };
+    const m_world = h.match(/^\/world\/([^/?#]+)(?:\?area=([^&#]*))?$/);
+    if (m_world) {
+      return {
+        name: "world",
+        id: decodeURIComponent(m_world[1]),
+        area: m_world[2] ? decodeURIComponent(m_world[2]) : undefined,
+      };
+    }
 
     const m_cat = h.match(/^\/category\/([^/?#]+)(?:\?world=([^&#]*))?$/);
     if (m_cat) {
@@ -51,6 +58,15 @@ class Router {
 
     const m_art = h.match(/^\/article\/([^/?#]+)$/);
     if (m_art) return { name: "article", id: decodeURIComponent(m_art[1]) };
+
+    const m_mg = h.match(/^\/minigame\/([^/?#]+)(?:\?article=([^&#]*))?$/);
+    if (m_mg) {
+      return {
+        name: "minigame",
+        id: decodeURIComponent(m_mg[1]),
+        articleId: m_mg[2] ? decodeURIComponent(m_mg[2]) : undefined,
+      };
+    }
 
     const m_search = h.match(/^\/search(?:\?q=(.*))?$/);
     if (m_search) return { name: "search", query: decodeURIComponent(m_search[1] ?? "") };

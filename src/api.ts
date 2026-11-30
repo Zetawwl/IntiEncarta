@@ -79,6 +79,23 @@ export interface MinigameItem {
   file_path: string;
   caption: string | null;
   thumb_path: string | null;
+  related_article_id?: string | null;
+  related_article_title?: string | null;
+}
+
+export interface AppInfo {
+  app_name: string;
+  version: string;
+  platform: string;
+  stack: string;
+  pack_id: string;
+  pack_name: string;
+  pack_version: string;
+  pack_installed: boolean;
+  total_articles: number;
+  total_categories: number;
+  total_minigames: number;
+  pack_path: string;
 }
 
 // ── Funciones de API ────────────────────────────────────────────────────────
@@ -120,12 +137,20 @@ export const api = {
     return invoke<MinigameItem[]>("get_minigames");
   },
 
+  getMinigameByFilename(filename: string): Promise<MinigameItem> {
+    return invoke<MinigameItem>("get_minigame_by_filename", { filename });
+  },
+
   getIaxContent(filename: string): Promise<string> {
     return invoke<string>("get_iax_content", { filename });
   },
 
   getMinigameBytes(filename: string): Promise<number[]> {
     return invoke<number[]>("get_minigame_bytes", { filename });
+  },
+
+  getAppInfo(): Promise<AppInfo> {
+    return invoke<AppInfo>("get_app_info");
   },
 };
 

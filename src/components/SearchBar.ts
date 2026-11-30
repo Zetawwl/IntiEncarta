@@ -3,19 +3,21 @@ import { router } from "../router";
 
 export function renderSearchBar(container: HTMLElement) {
   container.innerHTML = `
-    <form class="encarta-search-pill" id="search-form" onsubmit="return false;">
-      <span class="search-lens-icon">🔍</span>
-      <input
-        id="global-search"
-        type="search"
-        placeholder="Buscar en Encarta…"
-        autocomplete="off"
-        spellcheck="false"
-      />
-      <button type="submit" id="search-submit-btn" class="search-arrow-btn" title="Buscar">
-        <span>➔</span>
-      </button>
-    </form>
+    <div class="encarta-search-row">
+      <label for="global-search" class="search-external-label">Buscar</label>
+      <form class="encarta-search-pill" id="search-form" onsubmit="return false;">
+        <input
+          id="global-search"
+          type="search"
+          placeholder=""
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button type="submit" id="search-submit-btn" class="search-arrow-btn" title="Buscar">
+          <span>➔</span>
+        </button>
+      </form>
+    </div>
   `;
 
   const input = document.getElementById("global-search") as HTMLInputElement;

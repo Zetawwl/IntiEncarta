@@ -104,4 +104,6 @@ pub struct MinigameItem {
     pub file_path: String,
     pub caption: Option<String>,
     pub thumb_path: Option<String>,
+    pub related_article_id: Option<String>,
+    pub related_article_title: Option<String>,
 }

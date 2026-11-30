@@ -1,93 +1,40 @@
-// src/views/WorldView.ts — Cuadrícula de subcategorías y actividades interactivas del mundo
+// src/views/WorldView.ts — Explorador clásico de mundo y sección "Juega y aprende"
 import { api, assetUrl, type MinigameItem } from "../api";
-import { openMinigameModal } from "../components/MinigamePlayerModal";
+import { router } from "../router";
+import { getSubcategoryIconHtml } from "../utils/categoryIcons";
+import { renderClassicCategoryExplorer } from "./CategoryView";
 
-// Caché en memoria para abrir los minijuegos al hacer clic en sus tarjetas
-let currentMinigamesCache: Map<string, MinigameItem> = new Map();
-
-export async function WorldView(worldId: string): Promise<string> {
+export async function WorldView(worldId: string, areaParam?: string): Promise<string> {
   const cleanId = worldId.trim().replace(/^['"]+|['"]+$/g, "");
 
-  // Si es "Juega y aprende", conectamos directamente los 1,011 interactivos de inventory.json
+  // Si es "Juega y aprende", renderizar la vista clásica fiel a 04_juega_y_aprende_* y menu_juegos.png
   if (cleanId === "1121541368") {
-    return renderJuegaYAprende(cleanId);
+    return renderJuegaYAprende(cleanId, areaParam);
   }
 
-  const [categories, articles] = await Promise.all([
+  const [categories, allArticles] = await Promise.all([
     api.getCategories(cleanId),
     api.getArticlesForCategory(cleanId),
   ]);
 
-  const worldName = categories[0]?.world_name ?? articles[0]?.world_name ?? "Mundo temático";
+  const worldName = categories[0]?.world_name ?? allArticles[0]?.world_name ?? "Mundo temático";
 
-  const categoryCards = categories
-    .map(
-      (c) => `
-      <a href="#/category/${c.id}?world=${c.world_id}" class="category-pill-card">
-        <span class="cat-pill-title">${esc(c.title)}</span>
-        <span class="cat-pill-count">${c.article_count}</span>
-      </a>`
-    )
-    .join("");
+  // Seleccionar la primera subcategoría con artículos (como en 02_categoria.png -> "La Tierra")
+  const defaultCat = categories.find((c) => c.article_count > 0) ?? categories[0];
+  const activeCatId = defaultCat?.id ?? cleanId;
+  const activeCatName = defaultCat?.title ?? worldName;
+  const articles = defaultCat
+    ? allArticles.filter((a) => a.category_id === defaultCat.id)
+    : allArticles;
 
-  const articleCards = articles
-    .map((a) => {
-      const thumb = a.thumb_path ? assetUrl(a.thumb_path) : "";
-      const imgEl = thumb
-        ? `<img src="${thumb}" alt="${esc(a.title)}" class="article-thumb" loading="lazy" />`
-        : `<div class="article-thumb placeholder">📄</div>`;
-      const badges = [
-        a.has_images ? `<span class="badge badge-img" title="Tiene imágenes">🖼</span>` : "",
-        a.has_video ? `<span class="badge badge-vid" title="Tiene video">▶</span>` : "",
-        a.has_audio ? `<span class="badge badge-aud" title="Tiene audio">🔊</span>` : "",
-      ].join("");
-      return `
-        <a href="#/article/${a.id}" class="article-card">
-          ${imgEl}
-          <div class="article-card-body">
-            <span class="article-subcat-badge">${esc(a.category_name)}</span>
-            <h3 class="article-card-title">${esc(a.title)}</h3>
-            ${a.preview ? `<p class="article-card-preview">${esc(a.preview.slice(0, 110))}…</p>` : ""}
-            <div class="article-card-badges">${badges}</div>
-          </div>
-        </a>`;
-    })
-    .join("");
-
-  return `
-    <div class="world-view">
-      <nav class="breadcrumb">
-        <a href="#/">🏠 Inicio</a>
-        <span class="bc-sep">›</span>
-        <span>${esc(worldName)}</span>
-      </nav>
-
-      <div class="world-header-banner">
-        <h1 class="page-title">${esc(worldName)}</h1>
-        <span class="world-total-count">${articles.length} artículo${articles.length !== 1 ? "s" : ""}</span>
-      </div>
-
-      ${
-        categories.length > 0
-          ? `
-        <section class="subcategories-section">
-          <h2 class="section-subtitle">Categorías de este mundo:</h2>
-          <div class="category-pills-wrap">${categoryCards}</div>
-        </section>
-        `
-          : ""
-      }
-
-      <section class="world-articles-section">
-        <h2 class="section-subtitle">Artículos disponibles:</h2>
-        ${
-          articles.length > 0
-            ? `<div class="articles-grid">${articleCards}</div>`
-            : `<div class="empty-view"><p>Este mundo no contiene artículos directamente.</p></div>`
-        }
-      </section>
-    </div>
-  `;
+  return renderClassicCategoryExplorer({
+    worldId: cleanId,
+    worldName,
+    categories,
+    activeCategoryId: activeCatId,
+    activeCategoryName: activeCatName,
+    articles: articles.length > 0 ? articles : allArticles,
+  });
 }
 
 const IAX_TITLE_TRANSLATIONS: Record<string, string> = {
@@ -100,12 +47,12 @@ const IAX_TITLE_TRANSLATIONS: Record<string, string> = {
   "0015f7cb.iax": "Descubre los animales",
   "001773c2.iax": "Puzle de estados de México",
   "00174d68.iax": "Quiz del reino animal",
-  "0015dc53.iax": "¿Quién es este compositor?",
+  "0015dc53.iax": "¿Conoces estos compositores?",
   "00127cec.iax": "¿Ave o mamífero?",
   "001773b2.iax": "Comunidades y ciudades de España",
   "001773ae.iax": "Mapa de los estados de México",
   "00173861.iax": "¿Conoces a estos escritores?",
-  "0015a883.iax": "¡Sonidos de animales!",
+  "0015a883.iax": "¡Oink! ¡Guau! ¡Mu!",
   "00174d64.iax": "Quiz del cuerpo humano",
   "0017271d.iax": "Medios de transporte",
 };
@@ -114,10 +61,7 @@ function isMainActivity(m: MinigameItem): boolean {
   const fn = m.filename.toLowerCase();
   if (fn.includes("/")) return false;
   const ext = m.extension.toLowerCase();
-  if (ext === ".iax") {
-    return /^[0-9a-f]{8}\.iax$/i.test(fn);
-  }
-  return false;
+  return ext === ".iax" && /^[0-9a-f]{8}\.iax$/i.test(fn);
 }
 
 function isStandaloneSwf(m: MinigameItem): boolean {
@@ -135,25 +79,22 @@ function resolveDisplayTitle(m: MinigameItem): string {
   return m.title;
 }
 
-/** Renderiza la vista enriquecida de Juega y Aprende con los 1,011 interactivos */
-async function renderJuegaYAprende(worldId: string): Promise<string> {
+/** Renderiza "Juega y aprende" con barra lateral azul curva y cuadrícula clásica de miniaturas */
+async function renderJuegaYAprende(worldId: string, areaParam?: string): Promise<string> {
   const [categories, minigames] = await Promise.all([
     api.getCategories(worldId),
     api.getMinigames(),
   ]);
 
-  // Normalizar títulos para actividades maestras
   minigames.forEach((m) => {
     m.title = resolveDisplayTitle(m);
   });
 
-  // Ordenar para mostrar primero los interactivos principales (.iax)
   const sortedMinigames = [...minigames].sort((a, b) => {
     const isMainA = isMainActivity(a);
     const isMainB = isMainActivity(b);
     if (isMainA && !isMainB) return -1;
     if (!isMainA && isMainB) return 1;
-
     const extA = a.extension.toLowerCase();
     const extB = b.extension.toLowerCase();
     if (extA === ".iax" && extB !== ".iax") return -1;
@@ -161,143 +102,131 @@ async function renderJuegaYAprende(worldId: string): Promise<string> {
     return a.title.localeCompare(b.title);
   });
 
-  // Actualizar caché para los eventos de clic
-  currentMinigamesCache = new Map(sortedMinigames.map((m) => [m.filename, m]));
-
   const mainActivitiesCount = sortedMinigames.filter(isMainActivity).length;
   const swfCount = sortedMinigames.filter(isStandaloneSwf).length;
   const techCount = sortedMinigames.filter((m) => !isMainActivity(m) && !isStandaloneSwf(m)).length;
 
-  const areaPills = `
-    <button class="area-pill-btn active" data-area="all">
-      <span class="area-pill-icon">🌟</span>
-      <span class="cat-pill-title">Todas las áreas</span>
-      <span class="area-pill-count">${mainActivitiesCount}</span>
+  const initialAreaCode = areaParam ? getAreaCode(areaParam) : "all";
+
+  // Orden clásico de las áreas de Juega y aprende (como en 04_juega_y_aprende_menu.png)
+  const orderedAreaNames = [
+    "Juegos con arte",
+    "Juega con las ciencias",
+    "Juega con la Geografía",
+    "Juegos de palabras",
+    "El arte en imágenes",
+    "Deporte en acción",
+    "Explora el mundo",
+    "Naturaleza en acción",
+    "Área de estudio",
+  ];
+  const catByLower = new Map(categories.map((c) => [c.title.toLowerCase(), c]));
+  const orderedCats = orderedAreaNames
+    .map((name) => catByLower.get(name.toLowerCase()) ?? { id: "", title: name, world_id: worldId, world_name: "Juega y aprende", article_count: 0 })
+    .concat(categories.filter((c) => !orderedAreaNames.some((n) => n.toLowerCase() === c.title.toLowerCase())));
+
+  const sidebarItems = `
+    <button type="button" class="blue-sidebar-item area-pill-btn ${initialAreaCode === "all" ? "active" : ""}" data-area="all">
+      <span class="sidebar-item-icon"><img src="inti://localhost/media/ui/worlds/1121541368_icon.webp" class="sidebar-cat-img" alt="" onerror="this.style.display='none'" /></span>
+      <span class="sidebar-item-label">Todas las actividades</span>
     </button>
-    ${categories
-      .map(
-        (c) => `
-      <button class="area-pill-btn" data-area="${getAreaCode(c.title)}">
-        <span class="area-pill-icon">${getAreaIcon(c.title)}</span>
-        <span class="cat-pill-title">${esc(c.title)}</span>
-      </button>`
-      )
+    ${orderedCats
+      .map((c) => {
+        const code = getAreaCode(c.title);
+        return `
+        <button type="button" class="blue-sidebar-item area-pill-btn ${initialAreaCode === code ? "active" : ""}" data-area="${code}">
+          <span class="sidebar-item-icon">${getSubcategoryIconHtml(c.id, c.title)}</span>
+          <span class="sidebar-item-label">${esc(c.title)}</span>
+        </button>`;
+      })
       .join("")}
   `;
 
-  const minigameCards = sortedMinigames
+  const minigameTiles = sortedMinigames
     .map((m) => {
       const ext = m.extension.toLowerCase();
       const isMain = isMainActivity(m);
-      const isNamed = m.caption || !m.title.includes("(");
       const isSub = m.filename.includes("/");
-      const extTag = ext.replace(".", "").toUpperCase();
-      const icon = ext === ".swf" ? "⚡" : ext === ".iax" ? "🎮" : "🕹️";
-      const sizeKb = (m.size_bytes / 1024).toFixed(1);
       const area = detectTheme(m);
       const thumbUrl = m.thumb_path ? assetUrl(m.thumb_path) : "";
+      const fallbackIcon = ext === ".swf" ? "⚡" : ext === ".iax" ? "🎮" : "🕹️";
 
       return `
-        <div class="minigame-card ${isMain ? "mg-card-primary" : "mg-card-auxiliary"}"
+        <div class="encarta-grid-tile minigame-card ${isMain ? "mg-card-primary" : "mg-card-auxiliary"}"
              tabindex="0"
              role="button"
              data-ext="${ext}"
              data-size-bytes="${m.size_bytes}"
              data-is-main="${isMain ? "1" : "0"}"
              data-is-sub="${isSub ? "1" : "0"}"
-             data-has-title="${isNamed ? "1" : "0"}"
              data-area="${area}"
              data-title="${esc(m.title)}"
-             data-filename="${esc(m.filename)}">
-          <div class="mg-card-top">
+             data-filename="${esc(m.filename)}"
+             title="${esc(m.title)}">
+          <div class="encarta-tile-thumb-box">
             ${
               thumbUrl
-                ? `<div class="mg-thumb-container"><img src="${thumbUrl}" alt="" class="mg-card-thumb" loading="lazy" /></div>`
-                : `<div class="mg-icon-box">${icon}</div>`
+                ? `<img src="${thumbUrl}" alt="${esc(m.title)}" class="encarta-tile-img" loading="lazy" onerror="this.style.display='none'; this.nextElementSibling?.classList.remove('hidden');" />
+                   <div class="encarta-tile-placeholder hidden">${fallbackIcon}</div>`
+                : `<div class="encarta-tile-placeholder">${fallbackIcon}</div>`
             }
-            <div class="mg-badge-row">
-              <span class="mg-badge mg-badge-${extTag.toLowerCase()}">${extTag}</span>
-              ${isMain ? `<span class="mg-badge-editorial">Principal</span>` : ""}
-              <span class="mg-size-badge">${sizeKb} KB</span>
-            </div>
           </div>
-          <div class="mg-card-body">
-            <h3 class="mg-title" title="${esc(m.title)}">${esc(m.title)}</h3>
-            <span class="mg-filename">${esc(m.filename)}</span>
-            ${m.caption ? `<p class="mg-caption">${esc(m.caption)}</p>` : ""}
-          </div>
-          <div class="mg-card-footer">
-            <span class="mg-package-tag">📦 ${esc(m.source_package)}</span>
-            <span class="mg-play-hint">▶ Jugar / Ver</span>
-          </div>
+          <span class="encarta-tile-label">${esc(m.title)}</span>
         </div>
       `;
     })
     .join("");
 
   return `
-    <div class="world-view juega-y-aprende-view">
-      <nav class="breadcrumb">
-        <a href="#/">🏠 Inicio</a>
-        <span class="bc-sep">›</span>
-        <span>Juega y aprende</span>
-      </nav>
-
-      <div class="world-header-banner jya-banner">
-        <div class="jya-header-left">
-          <span class="jya-header-icon">🎮</span>
-          <div>
-            <h1 class="page-title">Juega y aprende</h1>
-            <p class="jya-subtitle">Actividades interactivas, recorridos y juegos educativos auténticos de Encarta</p>
+    <div class="classic-explorer-page juega-y-aprende-view" data-initial-area="${esc(initialAreaCode)}">
+      <header class="classic-page-header jya-classic-header">
+        <h1 class="classic-orange-title">Juega y aprende</h1>
+        <div class="jya-compact-controls">
+          <div class="mg-filters-cluster">
+            <button class="mg-filter-btn active" data-filter="main">Actividades (${mainActivitiesCount})</button>
+            <button class="mg-filter-btn" data-filter=".swf">Flash (${swfCount})</button>
+            <button class="mg-filter-btn" data-filter="technical">Sub-recursos (${techCount})</button>
+            <button class="mg-filter-btn" data-filter="all">Todos (${sortedMinigames.length})</button>
           </div>
+          <div class="mg-search-box">
+            <span class="mg-search-lens">🔍</span>
+            <input type="text" id="minigame-search" placeholder="Filtrar actividades..." />
+          </div>
+          <span class="classic-count-pill" id="visible-mg-count">${mainActivitiesCount} mostrados</span>
         </div>
-        <div class="jya-header-counts">
-          <span class="world-total-count">${mainActivitiesCount} actividades interactivas principales</span>
-          <span class="mg-live-count" id="visible-mg-count">${mainActivitiesCount} mostrados</span>
-        </div>
+      </header>
+
+      <div class="classic-explorer-body">
+        <aside class="encarta-blue-sidebar">
+          <nav class="blue-sidebar-list">
+            ${sidebarItems}
+          </nav>
+        </aside>
+
+        <section class="classic-explorer-content">
+          <div class="encarta-thumb-grid" id="minigames-grid">
+            ${minigameTiles}
+          </div>
+        </section>
       </div>
-
-      <section class="subcategories-section">
-        <h2 class="section-subtitle">Áreas de actividades Encarta:</h2>
-        <div class="area-pills-wrap">${areaPills}</div>
-      </section>
-
-      <div class="minigames-control-bar">
-        <div class="mg-filters-cluster">
-          <button class="mg-filter-btn active" data-filter="main">🎮 Actividades Principales (${mainActivitiesCount})</button>
-          <button class="mg-filter-btn" data-filter=".swf">⚡ Animaciones Flash (${swfCount})</button>
-          <button class="mg-filter-btn" data-filter="technical">🛠️ Sub-recursos técnicos (${techCount})</button>
-          <button class="mg-filter-btn" data-filter="all">Todos los archivos (${sortedMinigames.length})</button>
-        </div>
-        <div class="mg-search-box">
-          <span class="mg-search-lens">🔍</span>
-          <input type="text" id="minigame-search" placeholder="Buscar actividad por nombre o archivo..." />
-        </div>
-      </div>
-
-      <section class="minigames-gallery-section">
-        <div class="minigames-grid" id="minigames-grid">
-          ${minigameCards}
-        </div>
-      </section>
     </div>
   `;
 }
 
-/** Inicializa los eventos de clic, filtrado y búsqueda instantánea en Juega y Aprende */
+/** Inicializa los eventos de clic, filtrado y navegación integrada en Juega y Aprende */
 export function initWorldEvents(worldId: string) {
   const cleanId = worldId.trim().replace(/^['"]+|['"]+$/g, "");
   if (cleanId !== "1121541368") return;
 
+  const pageEl = document.querySelector<HTMLElement>(".juega-y-aprende-view");
   const searchInput = document.getElementById("minigame-search") as HTMLInputElement | null;
   const filterBtns = document.querySelectorAll(".mg-filter-btn");
   const areaBtns = document.querySelectorAll(".area-pill-btn");
   const cards = document.querySelectorAll<HTMLElement>(".minigame-card");
   const countBadge = document.getElementById("visible-mg-count");
 
-  // Mostrar por defecto las 228 actividades principales oficiales ("main")
   let currentFilter = "main";
-  let currentArea = "all";
+  let currentArea = pageEl?.dataset.initialArea || "all";
   let currentQuery = "";
 
   function applyFilter() {
@@ -307,7 +236,6 @@ export function initWorldEvents(worldId: string) {
       const isMain = card.dataset.isMain === "1";
       const isSub = card.dataset.isSub === "1";
       const area = card.dataset.area || "";
-      const hasTitle = card.dataset.hasTitle === "1";
       const title = (card.dataset.title || "").toLowerCase();
       const fn = (card.dataset.filename || "").toLowerCase();
 
@@ -321,10 +249,8 @@ export function initWorldEvents(worldId: string) {
         matchFilter = isStandalone;
       } else if (currentFilter === "technical") {
         matchFilter = !isMain && !isStandalone;
-      } else if (currentFilter === "title") {
-        matchFilter = hasTitle;
       } else {
-        matchFilter = true; // "all"
+        matchFilter = true;
       }
 
       let matchArea = false;
@@ -349,7 +275,6 @@ export function initWorldEvents(worldId: string) {
     }
   }
 
-  // Filtrado por texto
   if (searchInput) {
     searchInput.addEventListener("input", () => {
       currentQuery = searchInput.value.trim().toLowerCase();
@@ -357,7 +282,6 @@ export function initWorldEvents(worldId: string) {
     });
   }
 
-  // Filtrado por formato / categoría
   filterBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       filterBtns.forEach((b) => b.classList.remove("active"));
@@ -367,10 +291,6 @@ export function initWorldEvents(worldId: string) {
     });
   });
 
-  // Ejecutar filtro inicial (Actividades Principales por defecto)
-  applyFilter();
-
-  // Filtrado por área temática de actividades
   areaBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       areaBtns.forEach((b) => b.classList.remove("active"));
@@ -380,13 +300,12 @@ export function initWorldEvents(worldId: string) {
     });
   });
 
-  // Clic en tarjetas para abrir el reproductor modal
+  // Clic en tarjetas para abrir la vista clásica integrada del juego/actividad
   cards.forEach((card) => {
     const filename = card.dataset.filename || "";
     const openCard = () => {
-      const item = currentMinigamesCache.get(filename);
-      if (item) {
-        openMinigameModal(item);
+      if (filename) {
+        router.navigate(`#/minigame/${encodeURIComponent(filename)}`);
       }
     };
 
@@ -399,54 +318,59 @@ export function initWorldEvents(worldId: string) {
     });
   });
 
-  // Aplicar filtro inicial (muestra primero las 228 actividades principales completas .iax)
   applyFilter();
 }
 
-/** Asigna un código de área temática normalizado */
 function getAreaCode(title: string): string {
   const t = title.toLowerCase();
-  if (t.includes("geograf") || t.includes("mundo")) return "geografia";
+  if (t.includes("juegos con arte")) return "juegos_arte";
+  if (t.includes("arte en imágenes")) return "arte_imagenes";
+  if (t.includes("explora el mundo")) return "explora_mundo";
+  if (t.includes("geograf")) return "geografia";
   if (t.includes("palabra")) return "palabras";
   if (t.includes("naturaleza")) return "naturaleza";
   if (t.includes("ciencia")) return "ciencias";
-  if (t.includes("arte") || t.includes("imágenes")) return "arte";
   if (t.includes("deporte")) return "deporte";
   if (t.includes("estudio")) return "estudio";
+  if (t.includes("arte")) return "juegos_arte";
+  if (t.includes("mundo")) return "explora_mundo";
   return "general";
 }
 
-/** Icono representativo para cada una de las 9 áreas */
-function getAreaIcon(title: string): string {
-  const t = title.toLowerCase();
-  if (t.includes("mundo")) return "🌍";
-  if (t.includes("geograf")) return "🗺️";
-  if (t.includes("palabra")) return "📝";
-  if (t.includes("naturaleza")) return "🐾";
-  if (t.includes("ciencia")) return "🔬";
-  if (t.includes("arte") || t.includes("imágenes")) return "🎨";
-  if (t.includes("deporte")) return "⚽";
-  if (t.includes("estudio")) return "📐";
-  return "⭐";
-}
-
-/** Clasifica un minijuego dentro de un área temática según su título y metadatos */
 function detectTheme(m: MinigameItem): string {
   const text = `${m.title} ${m.caption || ""} ${m.filename}`.toLowerCase();
 
   if (
     text.includes("pan:") ||
+    text.includes("ciudad") ||
+    text.includes("palacio") ||
+    text.includes("catedral") ||
+    text.includes("pirámide") ||
+    text.includes("monasterio") ||
+    text.includes("coliseo") ||
+    text.includes("templo") ||
+    text.includes("mezquita") ||
+    text.includes("perú") ||
+    text.includes("china") ||
+    text.includes("inca")
+  ) {
+    return "explora_mundo";
+  }
+
+  if (
     text.includes("geograf") ||
     text.includes("mapa") ||
-    text.includes("mundo") ||
     text.includes("país") ||
     text.includes("continente") ||
-    text.includes("ciudad") ||
-    text.includes("peru") ||
-    text.includes("inca") ||
+    text.includes("globo") ||
+    text.includes("puzle") ||
     text.includes("brussels") ||
     text.includes("volcan") ||
-    text.includes("globe")
+    text.includes("relieve") ||
+    text.includes("río") ||
+    text.includes("desierto") ||
+    text.includes("océano") ||
+    text.includes("latitud")
   ) {
     return "geografia";
   }
@@ -462,60 +386,57 @@ function detectTheme(m: MinigameItem): string {
     text.includes("letra") ||
     text.includes("letter") ||
     text.includes("oración") ||
-    text.includes("sentence") ||
+    text.includes("oraciones") ||
     text.includes("idioma") ||
     text.includes("lengua") ||
-    text.includes("writing")
+    text.includes("escritor") ||
+    text.includes("alfabeto")
   ) {
     return "palabras";
   }
 
   if (
     text.includes("animal") ||
+    text.includes("ave") ||
+    text.includes("mamífero") ||
+    text.includes("reptil") ||
+    text.includes("anfibio") ||
+    text.includes("insecto") ||
+    text.includes("dinosaur") ||
     text.includes("planta") ||
     text.includes("árbol") ||
     text.includes("ecosistem") ||
-    text.includes("ecosystem") ||
     text.includes("flora") ||
     text.includes("fauna") ||
     text.includes("naturaleza") ||
     text.includes("flor") ||
-    text.includes("selva") ||
-    text.includes("bosque")
+    text.includes("fruto") ||
+    text.includes("oink") ||
+    text.includes("peligro")
   ) {
     return "naturaleza";
-  }
-
-  if (
-    text.includes("ciencia") ||
-    text.includes("digestiv") ||
-    text.includes("cuerpo") ||
-    text.includes("solar") ||
-    text.includes("luna") ||
-    text.includes("átomo") ||
-    text.includes("energía") ||
-    text.includes("física") ||
-    text.includes("química") ||
-    text.includes("planeta") ||
-    text.includes("system")
-  ) {
-    return "ciencias";
   }
 
   if (
     text.includes("música") ||
     text.includes("music") ||
     text.includes("orquesta") ||
-    text.includes("arte") ||
-    text.includes("art") ||
+    text.includes("compositor") ||
     text.includes("pintura") ||
-    text.includes("dibujo") ||
-    text.includes("teatro") ||
-    text.includes("cine") ||
-    text.includes("danza") ||
-    text.includes("palacio")
+    text.includes("arquitectura") ||
+    text.includes("románico") ||
+    text.includes("gótico") ||
+    text.includes("moda") ||
+    text.includes("joya") ||
+    text.includes("monstruo")
   ) {
-    return "arte";
+    return text.includes("foto") || text.includes("cine") || text.includes("teatro") || text.includes("pintura") || text.includes("museo")
+      ? "arte_imagenes"
+      : "juegos_arte";
+  }
+
+  if (text.includes("arte") || text.includes("dibujo") || text.includes("color") || text.includes("fotograf")) {
+    return "arte_imagenes";
   }
 
   if (
@@ -530,20 +451,45 @@ function detectTheme(m: MinigameItem): string {
   }
 
   if (
+    text.includes("ciencia") ||
+    text.includes("digestiv") ||
+    text.includes("cuerpo") ||
+    text.includes("esqueleto") ||
+    text.includes("músculo") ||
+    text.includes("respirat") ||
+    text.includes("solar") ||
+    text.includes("luna") ||
+    text.includes("átomo") ||
+    text.includes("energía") ||
+    text.includes("física") ||
+    text.includes("química") ||
+    text.includes("planeta") ||
+    text.includes("célula") ||
+    text.includes("eclipse")
+  ) {
+    return "ciencias";
+  }
+
+  if (
     text.includes("matemátic") ||
     text.includes("polígono") ||
-    text.includes("polygon") ||
     text.includes("número") ||
+    text.includes("sumamos") ||
+    text.includes("restamos") ||
+    text.includes("multiplicamos") ||
+    text.includes("dividimos") ||
+    text.includes("hora") ||
     text.includes("ábaco") ||
     text.includes("cálculo") ||
     text.includes("historia") ||
-    text.includes("faraón") ||
-    text.includes("pirámide")
+    text.includes("estaciones") ||
+    text.includes("imperio") ||
+    text.includes("revolución")
   ) {
     return "estudio";
   }
 
-  return "general";
+  return "estudio";
 }
 
 function esc(s: string): string {

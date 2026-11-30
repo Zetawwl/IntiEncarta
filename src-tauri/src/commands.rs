@@ -273,18 +273,27 @@ pub fn get_minigames(state: State<AppState>) -> Result<Vec<MinigameItem>, String
     let items: Vec<Value> = serde_json::from_str(&content)
         .map_err(|e| format!("Error parseando inventory.json: {}", e))?;
 
-    let mut media_info: std::collections::HashMap<String, (String, Option<String>, Option<String>)> =
-        std::collections::HashMap::new();
+    let mut media_info: std::collections::HashMap<
+        String,
+        (String, Option<String>, Option<String>, Option<String>, Option<String>),
+    > = std::collections::HashMap::new();
 
     if let Ok(db) = state.db.lock() {
-        if let Ok(mut stmt) = db.prepare("SELECT file_path, title, caption, thumb_path FROM media WHERE file_path LIKE 'minigames/%'") {
+        if let Ok(mut stmt) = db.prepare(
+            "SELECT m.file_path, m.title, m.caption, m.thumb_path, m.article_id, a.title
+             FROM media m
+             LEFT JOIN articles a ON a.id = m.article_id
+             WHERE m.file_path LIKE 'minigames/%'",
+        ) {
             if let Ok(rows) = stmt.query_map([], |row| {
                 let path: String = row.get(0)?;
                 let title: String = row.get(1)?;
                 let caption: Option<String> = row.get(2)?;
                 let thumb: Option<String> = row.get(3)?;
-                let filename = path.trim_start_matches("minigames/").to_string();
-                Ok((filename, (title, caption, thumb)))
+                let article_id: Option<String> = row.get(4)?;
+                let article_title: Option<String> = row.get(5)?;
+                let filename = path.trim_start_matches("minigames/").to_lowercase();
+                Ok((filename, (title, caption, thumb, article_id, article_title)))
             }) {
                 for r in rows.flatten() {
                     media_info.insert(r.0, r.1);
@@ -303,18 +312,19 @@ pub fn get_minigames(state: State<AppState>) -> Result<Vec<MinigameItem>, String
             let source_package = v["source_package"].as_str().unwrap_or("").to_string();
             let file_path = format!("minigames/{}", filename);
 
-            let (title, caption, thumb_path) = if let Some((t, c, th)) = media_info.get(&filename) {
-                let cap = c.as_ref().filter(|s| !s.trim().is_empty()).cloned();
-                (t.clone(), cap, th.clone())
-            } else {
-                let friendly_title = match extension.as_str() {
-                    ".swf" => format!("Animación interactiva Flash ({})", filename),
-                    ".iax" => format!("Actividad interactiva Encarta ({})", filename),
-                    ".dcr" | ".cct" => format!("Juego Shockwave ({})", filename),
-                    _ => format!("Recurso interactivo ({})", filename),
+            let (title, caption, thumb_path, related_article_id, related_article_title) =
+                if let Some((t, c, th, aid, atitle)) = media_info.get(&filename.to_lowercase()) {
+                    let cap = c.as_ref().filter(|s| !s.trim().is_empty()).cloned();
+                    (t.clone(), cap, th.clone(), aid.clone(), atitle.clone())
+                } else {
+                    let friendly_title = match extension.as_str() {
+                        ".swf" => format!("Animación interactiva Flash ({})", filename),
+                        ".iax" => format!("Actividad interactiva Encarta ({})", filename),
+                        ".dcr" | ".cct" => format!("Juego Shockwave ({})", filename),
+                        _ => format!("Recurso interactivo ({})", filename),
+                    };
+                    (friendly_title, None, None, None, None)
                 };
-                (friendly_title, None, None)
-            };
 
             // Si no tiene thumb_path en la BD, verificar si existe en disco _thumb.webp o en su XML .iax
             let final_thumb = thumb_path.or_else(|| {
@@ -339,11 +349,94 @@ pub fn get_minigames(state: State<AppState>) -> Result<Vec<MinigameItem>, String
                 file_path,
                 caption,
                 thumb_path: final_thumb,
+                related_article_id,
+                related_article_title,
             }
         })
         .collect();
 
     Ok(minigames)
+}
+
+/// Busca un único minijuego/actividad por nombre de archivo (insensible a mayúsculas)
+#[tauri::command]
+pub fn get_minigame_by_filename(
+    filename: String,
+    state: State<AppState>,
+) -> Result<MinigameItem, String> {
+    let target = filename.trim().trim_start_matches("minigames/").to_lowercase();
+    let list = get_minigames(state.clone())?;
+    if let Some(found) = list
+        .into_iter()
+        .find(|m| m.filename.to_lowercase() == target || m.file_path.to_lowercase() == format!("minigames/{}", target))
+    {
+        return Ok(found);
+    }
+
+    // Fallback: si no está en inventory.json, intentar resolverlo en disco (ej. sub-recursos de artículos)
+    if let Some(resolved) = resolve_minigame_file(&state.pack_dir, &target) {
+        let size_bytes = std::fs::metadata(&resolved).map(|m| m.len() as i64).unwrap_or(0);
+        let ext = resolved
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| format!(".{}", e.to_lowercase()))
+            .unwrap_or_default();
+        let fname = resolved
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&target)
+            .to_string();
+
+        // Buscar título y artículo relacionado en BD si existe
+        let mut title = format!("Actividad interactiva ({})", fname);
+        let mut caption = None;
+        let mut thumb_path = None;
+        let mut related_article_id = None;
+        let mut related_article_title = None;
+
+        if let Ok(db) = state.db.lock() {
+            let like_pat = format!("%/{}", fname.to_lowercase());
+            if let Ok(row) = db.query_row(
+                "SELECT m.title, m.caption, m.thumb_path, m.article_id, a.title
+                 FROM media m
+                 LEFT JOIN articles a ON a.id = m.article_id
+                 WHERE LOWER(m.file_path) = LOWER(?1) OR LOWER(m.file_path) LIKE ?2
+                 LIMIT 1",
+                params![format!("minigames/{}", target), like_pat],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                    ))
+                },
+            ) {
+                title = row.0;
+                caption = row.1;
+                thumb_path = row.2;
+                related_article_id = row.3;
+                related_article_title = row.4;
+            }
+        }
+
+        return Ok(MinigameItem {
+            filename: fname.clone(),
+            title,
+            extension: ext.clone(),
+            size_bytes,
+            item_type: ext.trim_start_matches('.').to_string(),
+            source_package: "Encarta".to_string(),
+            file_path: format!("minigames/{}", fname),
+            caption,
+            thumb_path,
+            related_article_id,
+            related_article_title,
+        });
+    }
+
+    Err(format!("Actividad no encontrada: {}", filename))
 }
 
 fn get_minigames_as_articles(state: &State<AppState>) -> Result<Vec<ArticleSummary>, String> {
@@ -563,9 +656,10 @@ fn find_in_dir(
     target_stem: &str,
     ext_variants: &[&str],
 ) -> Option<std::path::PathBuf> {
-    // 1. Chequeo directo exacto
+    // 1. Chequeo directo exacto (salvo que sea audio legacy y exista .ogg en ext_variants)
+    let prefer_ogg = ext_variants.first().copied() == Some("ogg");
     let exact = dir.join(target_exact);
-    if exact.is_file() {
+    if exact.is_file() && (!prefer_ogg || target_lower.ends_with(".ogg")) {
         return Some(exact);
     }
 
@@ -579,6 +673,7 @@ fn find_in_dir(
 
     // 3. Lectura insensible a mayúsculas y tolerante a extensiones compatibles
     if let Ok(entries) = std::fs::read_dir(dir) {
+        let mut fallback_match: Option<std::path::PathBuf> = None;
         for entry in entries.flatten() {
             let p = entry.path();
             if !p.is_file() {
@@ -588,14 +683,23 @@ fn find_in_dir(
             let fname_lower = fname.to_lowercase();
             let fname_clean = fname_lower.trim();
 
-            if fname_clean == target_lower || fname_clean == target_exact.to_lowercase() {
+            if !prefer_ogg && (fname_clean == target_lower || fname_clean == target_exact.to_lowercase()) {
                 return Some(p);
+            }
+
+            // Priorizar la primera variante de extensión coincidente (ej. .ogg para audio o .webp para imagen)
+            if let Some(first_ext) = ext_variants.first() {
+                if fname_clean == format!("{}.{}", target_stem, first_ext) {
+                    return Some(p);
+                }
             }
 
             // Coincidencia con variantes de extensión de forma insensible a mayúsculas
             for ext in ext_variants {
                 if fname_clean == format!("{}.{}", target_stem, ext) {
-                    return Some(p);
+                    if fallback_match.is_none() {
+                        fallback_match = Some(p.clone());
+                    }
                 }
             }
 
@@ -615,16 +719,29 @@ fn find_in_dir(
                 .to_lowercase();
 
             if stem == target_stem && (ext_variants.is_empty() || ext_variants.contains(&fext.as_str())) {
-                return Some(p);
+                if !prefer_ogg || fext == "ogg" {
+                    return Some(p);
+                } else if fallback_match.is_none() {
+                    fallback_match = Some(p.clone());
+                }
             }
 
             // Chequeo tolerante a prefijos numerados (ej. "4 Europe.swf" para "Europe.swf")
             if (fname_clean.ends_with(target_lower) || fname_clean.ends_with(&format!(" {}", target_lower)))
                 && (ext_variants.is_empty() || ext_variants.contains(&fext.as_str()))
             {
-                return Some(p);
+                if fallback_match.is_none() {
+                    fallback_match = Some(p);
+                }
             }
         }
+        if fallback_match.is_some() {
+            return fallback_match;
+        }
+    }
+
+    if exact.is_file() {
+        return Some(exact);
     }
 
     None
@@ -668,38 +785,31 @@ pub fn resolve_minigame_file(pack_dir: &std::path::Path, filename: &str) -> Opti
         .to_lowercase();
 
     let mut ext_variants: Vec<&str> = Vec::new();
-    if !current_ext.is_empty() {
-        ext_variants.push(&current_ext);
-    }
     match current_ext.as_str() {
         "jpg" | "jpeg" => {
-            ext_variants.extend_from_slice(&["webp", "png", "gif", "bmp", "jpeg", "jpg"]);
+            ext_variants.extend_from_slice(&["webp", "jpg", "jpeg", "png", "gif", "bmp"]);
         }
         "png" => {
-            ext_variants.extend_from_slice(&["webp", "jpg", "gif", "bmp", "jpeg", "png"]);
+            ext_variants.extend_from_slice(&["webp", "png", "jpg", "jpeg", "gif", "bmp"]);
         }
         "webp" => {
-            ext_variants.extend_from_slice(&["png", "jpg", "gif", "bmp", "jpeg", "webp"]);
+            ext_variants.extend_from_slice(&["webp", "png", "jpg", "jpeg", "gif", "bmp"]);
         }
         "gif" => {
-            ext_variants.extend_from_slice(&["webp", "png", "jpg", "bmp", "gif"]);
+            ext_variants.extend_from_slice(&["webp", "gif", "png", "jpg", "bmp"]);
         }
         "bmp" => {
             ext_variants.extend_from_slice(&["webp", "png", "jpg", "gif", "bmp"]);
         }
-        "wav" | "wma" => {
+        "wav" | "wma" | "mp3" | "ogg" => {
             ext_variants.extend_from_slice(&["ogg", "mp3", "wav"]);
         }
-        "mp3" => {
-            ext_variants.extend_from_slice(&["ogg", "wav", "mp3"]);
-        }
-        "ogg" => {
-            ext_variants.extend_from_slice(&["mp3", "wav", "ogg"]);
-        }
         "" => {
-            ext_variants.extend_from_slice(&["ogg", "mp3", "wav", "webp", "jpg", "png", "gif", "swf"]);
+            ext_variants.extend_from_slice(&["ogg", "mp3", "wav", "webp", "png", "jpg", "gif", "swf"]);
         }
-        _ => {}
+        _ => {
+            ext_variants.push(&current_ext);
+        }
     }
     ext_variants.dedup();
 
@@ -708,7 +818,19 @@ pub fn resolve_minigame_file(pack_dir: &std::path::Path, filename: &str) -> Opti
 
     let minigames_dir = pack_dir.join("minigames");
 
-    // Si es audio, buscar prioritariamente en media/audio/
+    // 1. Si se especificó actividad (ej. minigames/<act>/<file>), buscar prioritariamente ahí (insensible a mayúsculas)
+    if let Some(act) = act_sub {
+        for cand in [act.to_string(), act.to_lowercase()] {
+            let act_dir = minigames_dir.join(&cand);
+            if act_dir.is_dir() {
+                if let Some(found) = find_in_dir(&act_dir, base_name, &base_lower, &base_stem, &ext_variants) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+
+    // 2. Si es audio, buscar en media/audio/
     if is_audio {
         let media_audio = pack_dir.join("media/audio");
         if media_audio.is_dir() {
@@ -718,21 +840,11 @@ pub fn resolve_minigame_file(pack_dir: &std::path::Path, filename: &str) -> Opti
         }
     }
 
-    // Si es imagen, buscar prioritariamente en media/images/
+    // 3. Si es imagen, buscar en media/images/
     if is_image {
         let media_images = pack_dir.join("media/images");
         if media_images.is_dir() {
             if let Some(found) = find_in_dir(&media_images, base_name, &base_lower, &base_stem, &ext_variants) {
-                return Some(found);
-            }
-        }
-    }
-
-    // 1. Si se especificó actividad (ej. minigames/<act>/<file>), probar directo ahí
-    if let Some(act) = act_sub {
-        let act_dir = minigames_dir.join(act);
-        if act_dir.is_dir() {
-            if let Some(found) = find_in_dir(&act_dir, base_name, &base_lower, &base_stem, &ext_variants) {
                 return Some(found);
             }
         }
@@ -787,6 +899,80 @@ pub fn get_minigame_bytes(filename: String, state: State<AppState>) -> Result<Ve
     let path = resolve_minigame_file(&state.pack_dir, &filename)
         .ok_or_else(|| format!("Archivo de minijuego no encontrado: {}", filename))?;
     std::fs::read(&path).map_err(|e| format!("Error leyendo bytes de {}: {}", filename, e))
+}
+
+#[derive(serde::Serialize)]
+pub struct AppInfo {
+    pub app_name: String,
+    pub version: String,
+    pub platform: String,
+    pub stack: String,
+    pub pack_id: String,
+    pub pack_name: String,
+    pub pack_version: String,
+    pub pack_installed: bool,
+    pub total_articles: i64,
+    pub total_categories: i64,
+    pub total_minigames: i64,
+    pub pack_path: String,
+}
+
+/// Devuelve información de versión de la aplicación, stack nativo y estado del paquete instalado
+#[tauri::command]
+pub fn get_app_info(state: State<AppState>) -> Result<AppInfo, String> {
+    let pack_dir = &state.pack_dir;
+    let manifest_path = pack_dir.join("manifest.json");
+    let manifest: Option<Value> = std::fs::read_to_string(&manifest_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+
+    let (db_articles, db_categories) = if let Ok(db) = state.db.lock() {
+        let arts: i64 = db
+            .query_row("SELECT COUNT(*) FROM articles", [], |r| r.get(0))
+            .unwrap_or(0);
+        let cats: i64 = db
+            .query_row("SELECT COUNT(*) FROM categories", [], |r| r.get(0))
+            .unwrap_or(0);
+        (arts, cats)
+    } else {
+        (0, 0)
+    };
+
+    let m_ref = manifest.as_ref();
+    let pack_id = m_ref
+        .and_then(|v| v["pack_id"].as_str())
+        .unwrap_or("00_encarta_clasico")
+        .to_string();
+    let pack_name = m_ref
+        .and_then(|v| v["name"].as_str())
+        .unwrap_or("Paquete clásico")
+        .to_string();
+    let pack_version = m_ref
+        .and_then(|v| v["version"].as_str())
+        .unwrap_or("1.0.0")
+        .to_string();
+    let stat_articles = m_ref
+        .and_then(|v| v["stats"]["total_articles_indexed"].as_i64())
+        .unwrap_or(0);
+    let stat_categories = m_ref
+        .and_then(|v| v["stats"]["total_categories"].as_i64())
+        .unwrap_or(0);
+    let total_minigames = count_minigames(pack_dir);
+
+    Ok(AppInfo {
+        app_name: "IntiEncarta".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        platform: format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH),
+        stack: "Tauri v2 · Rust + TypeScript + SQLite FTS5 + Ruffle WASM".to_string(),
+        pack_id,
+        pack_name,
+        pack_version,
+        pack_installed: manifest_path.exists() && db_articles > 0,
+        total_articles: if db_articles > 0 { db_articles } else { stat_articles },
+        total_categories: if db_categories > 0 { db_categories } else { stat_categories },
+        total_minigames,
+        pack_path: pack_dir.to_string_lossy().to_string(),
+    })
 }
 
 

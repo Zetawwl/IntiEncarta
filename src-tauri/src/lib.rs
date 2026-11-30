@@ -150,8 +150,10 @@ pub fn run() {
             commands::get_recent_articles,
             commands::resolve_media_path,
             commands::get_minigames,
+            commands::get_minigame_by_filename,
             commands::get_iax_content,
             commands::get_minigame_bytes,
+            commands::get_app_info,
         ])
         .run(tauri::generate_context!())
         .expect("Error iniciando IntiEncarta");

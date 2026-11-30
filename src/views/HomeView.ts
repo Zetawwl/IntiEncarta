@@ -1,6 +1,9 @@
-// src/views/HomeView.ts — Pantalla de inicio clásica de Mi Primera Encarta (100vh sin scroll)
-import { api } from "../api";
-import type { World } from "../api";
+// src/views/HomeView.ts — Pantalla de inicio clásica de IntiEncarta (100vh sin scroll)
+import { api, type Category, type World } from "../api";
+import { getSubcategoryIconHtml } from "../utils/categoryIcons";
+import { renderIntiEmblemSvg } from "../utils/intiLogo";
+
+const categoriesCache = new Map<string, Category[]>();
 
 export async function HomeView(): Promise<string> {
   const worlds = await api.getWorlds();
@@ -10,7 +13,19 @@ export async function HomeView(): Promise<string> {
     worldMap.set(w.id, w);
   }
 
-  // 5 mundos columna izquierda (icono a la izquierda)
+  // Precargar categorías en segundo plano para menú azul instantáneo al pasar el ratón
+  Promise.all(
+    worlds.map(async (w) => {
+      if (!categoriesCache.has(w.id)) {
+        try {
+          const cats = await api.getCategories(w.id);
+          categoriesCache.set(w.id, cats);
+        } catch (_) {}
+      }
+    })
+  );
+
+  // 5 mundos columna izquierda (ilustración a la izquierda)
   const leftIds = [
     "1121538714", // Paisajes y regiones
     "1121538715", // Los seres vivos (Tigre)
@@ -19,9 +34,9 @@ export async function HomeView(): Promise<string> {
     "1121538718", // Deportes
   ];
 
-  // 5 mundos columna derecha (icono a la derecha)
+  // 5 mundos columna derecha (ilustración a la derecha)
   const rightIds = [
-    "1121538719", // Historia (Faraón / Templo)
+    "1121538719", // Historia (Faraón)
     "1121538720", // Nuestra sociedad
     "1121538721", // Lengua y literatura
     "1121538722", // Las artes (Paleta)
@@ -32,33 +47,35 @@ export async function HomeView(): Promise<string> {
     const w = worldMap.get(id) || {
       id,
       name: fallbackName(id),
-      article_count: id === "1121541368" ? 1011 : 0,
+      article_count: id === "1121541368" ? 228 : 0,
       category_count: 0,
-      icon: fallbackIcon(id),
+      icon: "",
       color: "#76c800",
     };
 
-    const countLabel =
+    const sideClass = isRightCol ? "card-right-side" : "card-left-side";
+    const countText =
       id === "1121541368"
-        ? `${w.article_count || 1011} actividades`
+        ? `${w.article_count || 228} actividades`
         : `${w.article_count} artículos`;
 
-    const sideClass = isRightCol ? "card-right-side" : "card-left-side";
-
     return `
-      <a href="#/world/${w.id}" class="encarta-world-card ${sideClass}" title="Explorar ${esc(w.name)}" data-world-id="${w.id}">
-        <div class="world-card-icon-badge">
-          <img src="inti://localhost/media/ui/worlds/${w.id}.webp"
-               data-anim="inti://localhost/media/ui/worlds/${w.id}_anim.webp"
-               data-static="inti://localhost/media/ui/worlds/${w.id}.webp"
+      <a href="#/world/${w.id}"
+         class="encarta-world-card ${sideClass}"
+         title="${esc(w.name)} (${countText})"
+         data-world-id="${w.id}"
+         data-side="${isRightCol ? "right" : "left"}">
+        <div class="world-card-art-wrap">
+          <img src="inti://localhost/media/ui/worlds/${w.id}_icon.webp"
+               data-anim="inti://localhost/media/ui/worlds/${w.id}_icon_anim.webp"
+               data-static="inti://localhost/media/ui/worlds/${w.id}_icon.webp"
                class="world-card-hero-img"
                alt="${esc(w.name)}"
-               onerror="this.onerror=null; this.src='inti://localhost/media/ui/worlds/${w.id}.png';"
+               onerror="this.onerror=null; this.src='inti://localhost/media/ui/worlds/${w.id}_icon.png';"
                loading="eager" />
         </div>
         <div class="world-card-text">
           <h3 class="world-card-title">${esc(w.name)}</h3>
-          <span class="world-card-count">${countLabel}</span>
         </div>
       </a>
     `;
@@ -69,45 +86,66 @@ export async function HomeView(): Promise<string> {
 
   return `
     <div class="home-view encarta-home-container">
-      <!-- Ondas curvas naranja/dorado intenso de fondo decorativas -->
+      <!-- Ondas curvas naranja/dorado intenso con esquinas superiores y curva amplia blanca inferior (como 01_portada.png) -->
       <div class="home-curved-waves" aria-hidden="true">
-        <svg class="wave wave-top" viewBox="0 0 1440 320" preserveAspectRatio="none">
-          <path fill="rgba(255, 238, 88, 0.45)" d="M0,160L48,176C96,192,192,224,288,213.3C384,203,480,149,576,149.3C672,149,768,203,864,218.7C960,235,1056,213,1152,186.7C1248,160,1344,128,1392,112L1440,96L1440,0L1392,0C1344,0,1248,0,1152,0C1056,0,960,0,864,0C768,0,672,0,576,0C480,0,384,0,288,0C192,0,96,0,48,0L0,0Z"></path>
-        </svg>
-        <svg class="wave wave-mid" viewBox="0 0 1440 320" preserveAspectRatio="none">
-          <path fill="rgba(255, 167, 38, 0.35)" d="M0,96L60,112C120,128,240,160,360,181.3C480,203,600,213,720,197.3C840,181,960,139,1080,133.3C1200,128,1320,160,1380,176L1440,192L1440,320L1380,320C1320,320,1200,320,1080,320C960,320,840,320,720,320C600,320,480,320,360,320C240,320,120,320,60,320L0,320Z"></path>
-        </svg>
-        <svg class="wave wave-bottom" viewBox="0 0 1440 320" preserveAspectRatio="none">
-          <path fill="rgba(230, 81, 0, 0.32)" d="M0,224L48,208C96,192,192,160,288,165.3C384,171,480,213,576,218.7C672,224,768,192,864,170.7C960,149,1056,139,1152,149.3C1248,160,1344,192,1392,208L1440,224L1440,320L1392,320C1344,320,1248,320,1152,320C1056,320,960,320,864,320C768,320,672,320,576,320C480,320,384,320,288,320C192,320,96,320,48,320L0,320Z"></path>
+        <svg class="wave wave-full" viewBox="0 0 1440 800" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="home-gold-base" x1="0%" y1="0%" x2="100%" y2="85%">
+              <stop offset="0%" stop-color="#ffb800" />
+              <stop offset="45%" stop-color="#ff9900" />
+              <stop offset="100%" stop-color="#f27900" />
+            </linearGradient>
+            <linearGradient id="home-wave-bright" x1="0%" y1="15%" x2="95%" y2="75%">
+              <stop offset="0%" stop-color="#ffd54f" stop-opacity="0.52" />
+              <stop offset="60%" stop-color="#ffb300" stop-opacity="0.35" />
+              <stop offset="100%" stop-color="#ff8f00" stop-opacity="0.1" />
+            </linearGradient>
+            <linearGradient id="home-wave-deep" x1="15%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#ef6c00" stop-opacity="0.16" />
+              <stop offset="100%" stop-color="#e65100" stop-opacity="0.38" />
+            </linearGradient>
+          </defs>
+
+          <!-- Cuerpo principal dorado/naranja recortado por las curvas blancas superior e inferior -->
+          <path fill="url(#home-gold-base)"
+                d="M 0,46 C 280,10 620,6 960,12 C 1180,16 1340,20 1440,26 L 1440,735 C 1250,765 980,792 710,775 C 440,758 210,695 0,635 Z" />
+
+          <!-- Ondas internas luminosas y cálidas estilo 01_portada.png -->
+          <path fill="url(#home-wave-bright)"
+                d="M 0,140 C 310,45 780,75 1180,180 C 1300,210 1385,220 1440,215 L 1440,560 C 1180,455 820,420 430,520 C 240,568 110,605 0,615 Z" />
+
+          <path fill="url(#home-wave-deep)"
+                d="M 180,715 C 440,545 860,440 1440,540 L 1440,735 C 1250,765 980,792 710,775 C 480,760 310,732 180,715 Z" />
+
+          <path fill="rgba(255, 238, 120, 0.28)"
+                d="M 0,290 C 360,185 880,175 1440,340 L 1440,375 C 880,220 360,225 0,325 Z" />
+
+          <path fill="rgba(255, 255, 255, 0.16)"
+                d="M 220,722 C 510,595 920,570 1440,655 L 1440,678 C 920,595 515,620 260,728 Z" />
         </svg>
       </div>
 
-      <div class="home-main-layout">
+      <div class="home-main-layout" id="home-main-layout">
         <!-- Columna Izquierda: 5 mundos -->
         <div class="worlds-column worlds-left">
           ${leftCardsHtml}
         </div>
 
-        <!-- Centro: Título grande y globo clásico de Mi Primera Encarta -->
-        <div class="home-center-stage">
-          <div class="center-emblem">
-            <div class="globe-stage">
-              <img src="inti://localhost/media/ui/worlds/1121538714.webp"
-                   class="globe-icon-large-img"
-                   alt="Mi Primera Encarta"
-                   onerror="this.onerror=null; this.src='inti://localhost/media/ui/icons/15205.webp';" />
-              <div class="globe-stars">
-                <span class="star-float star-1">✨</span>
-                <span class="star-float star-2">⭐</span>
-                <span class="star-float star-3">🚀</span>
+        <!-- Centro: Logotipo oficial IntiEncarta o menú azul de subcategorías al pasar el ratón -->
+        <div class="home-center-stage" id="home-center-stage">
+          <div class="center-emblem" id="home-center-emblem">
+            <div class="inti-classic-lockup">
+              <div class="inti-lockup-badge-row">
+                ${renderIntiEmblemSvg("hero", "hero-inti-svg")}
               </div>
+              <h1 class="lockup-inti-encarta">
+                <span class="word-inti">Inti</span><span class="word-encarta">Encarta</span><sup class="word-reg">®</sup>
+              </h1>
+              <div class="lockup-reflection" aria-hidden="true">IntiEncarta</div>
             </div>
-            <h1 class="main-encarta-title">IntiEncarta</h1>
-            <div class="title-ribbon">
-              <span>★ Mi Primera Encarta ★</span>
-            </div>
-            <p class="center-invite">¡Haz clic en un mundo para explorar!</p>
           </div>
+
+          <div class="home-hover-menu hidden" id="home-hover-menu"></div>
         </div>
 
         <!-- Columna Derecha: 5 mundos -->
@@ -135,40 +173,111 @@ function fallbackName(id: string): string {
   }
 }
 
-function fallbackIcon(id: string): string {
-  switch (id) {
-    case "1121538714": return "🌍"; // Paisajes y regiones
-    case "1121538715": return "🐯"; // Los seres vivos — Tigre clásico
-    case "1121538716": return "🔬"; // Ciencia y técnica
-    case "1121538717": return "🧮"; // Matemáticas — Ábaco clásico
-    case "1121538718": return "⚽"; // Deportes
-    case "1121538719": return "🏛️"; // Historia — Faraón / Templo
-    case "1121538720": return "🏘️"; // Nuestra sociedad
-    case "1121538721": return "📖"; // Lengua y literatura
-    case "1121538722": return "🎨"; // Las artes — Paleta clásica
-    case "1121541368": return "🎮"; // Juega y aprende
-    default: return "📚";
-  }
-}
-
 function esc(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-/** Activa los efectos interactivos de la portada (hover animado clásico) */
+/** Activa los efectos interactivos de la portada (hover animado + panel azul de subcategorías como en 01.1 / 01.2) */
 export function initHomeEvents(): void {
-  document.querySelectorAll<HTMLElement>(".encarta-world-card").forEach((card) => {
+  const layoutEl = document.getElementById("home-main-layout");
+  const emblemEl = document.getElementById("home-center-emblem");
+  const menuEl = document.getElementById("home-hover-menu");
+  const cards = document.querySelectorAll<HTMLElement>(".encarta-world-card");
+
+  let hideTimer: ReturnType<typeof setTimeout> | null = null;
+  let activeWorldId: string | null = null;
+
+  const clearHide = () => {
+    if (hideTimer) {
+      clearTimeout(hideTimer);
+      hideTimer = null;
+    }
+  };
+
+  const resetMenu = () => {
+    clearHide();
+    hideTimer = setTimeout(() => {
+      activeWorldId = null;
+      cards.forEach((c) => {
+        c.classList.remove("is-hovered");
+        const im = c.querySelector<HTMLImageElement>(".world-card-hero-img");
+        if (im && im.dataset.static) im.src = im.dataset.static;
+      });
+      menuEl?.classList.add("hidden");
+      if (menuEl) menuEl.innerHTML = "";
+      emblemEl?.classList.remove("hidden");
+    }, 240);
+  };
+
+  const showWorldMenu = async (worldId: string) => {
+    clearHide();
+    if (activeWorldId === worldId && menuEl && !menuEl.classList.contains("hidden")) return;
+    activeWorldId = worldId;
+
+    let cats = categoriesCache.get(worldId);
+    if (!cats) {
+      try {
+        cats = await api.getCategories(worldId);
+        categoriesCache.set(worldId, cats);
+      } catch (_) {
+        cats = [];
+      }
+    }
+    if (activeWorldId !== worldId || !menuEl || !emblemEl) return;
+
+    if (cats.length === 0) {
+      emblemEl.classList.remove("hidden");
+      menuEl.classList.add("hidden");
+      return;
+    }
+
+    const isJya = worldId === "1121541368";
+    const itemsHtml = cats
+      .map((c) => {
+        const href = isJya
+          ? `#/world/1121541368?area=${encodeURIComponent(c.title)}`
+          : `#/category/${c.id}?world=${worldId}`;
+        return `
+          <a href="${href}" class="hover-menu-item">
+            <span class="hover-menu-icon">${getSubcategoryIconHtml(c.id, c.title)}</span>
+            <span class="hover-menu-label">${esc(c.title)}</span>
+          </a>`;
+      })
+      .join("");
+
+    menuEl.innerHTML = `<div class="hover-menu-list">${itemsHtml}</div>`;
+    emblemEl.classList.add("hidden");
+    menuEl.classList.remove("hidden");
+  };
+
+  cards.forEach((card) => {
     const img = card.querySelector<HTMLImageElement>(".world-card-hero-img");
-    if (!img) return;
-    const animSrc = img.dataset.anim;
-    const staticSrc = img.dataset.static;
-    if (!animSrc || !staticSrc) return;
+    const worldId = card.dataset.worldId || "";
 
     card.addEventListener("mouseenter", () => {
-      img.src = animSrc;
+      clearHide();
+      cards.forEach((c) => {
+        c.classList.remove("is-hovered");
+        const im = c.querySelector<HTMLImageElement>(".world-card-hero-img");
+        if (im && im.dataset.static && c !== card) im.src = im.dataset.static;
+      });
+      card.classList.add("is-hovered");
+      if (img?.dataset.anim) img.src = img.dataset.anim;
+      if (worldId) showWorldMenu(worldId);
     });
+
     card.addEventListener("mouseleave", () => {
-      img.src = staticSrc;
+      resetMenu();
     });
+  });
+
+  menuEl?.addEventListener("mouseenter", () => {
+    clearHide();
+  });
+  menuEl?.addEventListener("mouseleave", () => {
+    resetMenu();
+  });
+  layoutEl?.addEventListener("mouseleave", () => {
+    resetMenu();
   });
 }
