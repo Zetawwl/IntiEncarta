@@ -214,6 +214,7 @@
    15. **Empaquetado, Distribución Linux y Cierre v0.1.0 (Cierre Fase 7):**
       - **Iconos y recursos empaquetados (`packaging/inti-encarta.svg`, `src-tauri/icons/*`, `tauri.conf.json`, `commands.rs`, `lib.rs`):** Juego completo de iconos oficiales generado desde SVG propio con `npx tauri icon`, `bundle.resources` configurado para scripts y `content_sources/01_expansion_ciencia_moderna`, más resolución unificada de rutas dev/instaladas (`resolve_bundled_path`) y arranque automático en limpio (`bootstrap_default_pack`).
       - **Recetas Linux (`packaging/arch/PKGBUILD`, `packaging/appimage/build_appimage.sh`, `packaging/flatpak/org.intiencarta.app.yml`, `packaging/inti-encarta.desktop`, `packaging/org.intiencarta.app.metainfo.xml`):** Soporte reproducible para Arch Linux/CachyOS (`makepkg -si`), AppImage (`NO_STRIP=true`), Flatpak (`org.gnome.Platform` 47) e integración desktop/AppStream.
+      - **Actualizaciones y publicación GitHub (`SettingsModal.ts`, `scripts/publish_github.sh`, `.gitignore`):** Botón "Buscar actualizaciones" conectado directamente a `https://api.github.com/repos/Zetawwl/IntiEncarta/releases/latest` (tag, notas `body` y enlace de descarga directa al `.AppImage` vía `@tauri-apps/plugin-shell`), verificación de `.gitignore` sin ficheros propietarios y script automatizado de compilación y publicación de Release `v0.1.0` en `Zetawwl/IntiEncarta`.
       - **Documentación (`README.md`):** Guía completa en español de compilación, empaquetado, importación ISO y creación de paquetes modulares.
 
 ### Bloqueos activos

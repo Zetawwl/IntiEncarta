@@ -1,4 +1,5 @@
 // src/components/SettingsModal.ts — Modal de Configuración de IntiEncarta
+import { open as shellOpen } from "@tauri-apps/plugin-shell";
 import { api, type AppInfo, type PackInfo } from "../api";
 import { router } from "../router";
 import { clearHomeCategoriesCache } from "../views/HomeView";
@@ -15,13 +16,27 @@ interface LanguageOption {
   available: boolean;
 }
 
+interface GitHubReleaseAsset {
+  name?: string;
+  browser_download_url?: string;
+  size?: number;
+}
+
+interface GitHubReleaseLatest {
+  tag_name?: string;
+  name?: string;
+  body?: string;
+  html_url?: string;
+  assets?: GitHubReleaseAsset[];
+}
+
 const SUPPORTED_LANGUAGES: LanguageOption[] = [
   { code: "es", label: "Español (España / Latinoamérica)", available: true },
 ];
 
 const LANG_STORAGE_KEY = "inti_encarta_language";
-// URL del manifiesto remoto de lanzamientos (se conectará al canal oficial en Fase 7)
-const UPDATE_MANIFEST_URL: string | null = null;
+const GITHUB_RELEASES_LATEST_URL = "https://api.github.com/repos/Zetawwl/IntiEncarta/releases/latest";
+const GITHUB_RELEASES_PAGE_URL = "https://github.com/Zetawwl/IntiEncarta/releases";
 
 let escListener: ((e: KeyboardEvent) => void) | null = null;
 let unsubModalPrefs: (() => void) | null = null;
@@ -33,6 +48,26 @@ function esc(s: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function isSafeHttpsUrl(url: string | undefined): url is string {
+  return typeof url === "string" && /^https:\/\//i.test(url.trim());
+}
+
+async function openExternalUrl(url: string): Promise<void> {
+  if (!isSafeHttpsUrl(url)) return;
+  try {
+    await shellOpen(url);
+    return;
+  } catch (_) {
+    // Respaldo cuando se ejecuta en navegador durante desarrollo
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+function formatAssetSizeMb(bytes?: number): string {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return "";
+  return ` (${(bytes / (1024 * 1024)).toFixed(1)} MB)`;
 }
 
 function getSavedLanguage(): string {
@@ -444,55 +479,148 @@ export async function openSettingsModal(): Promise<void> {
     }
   }
 
-  // Botón funcional "Buscar actualizaciones"
+  // Botón funcional "Buscar actualizaciones" conectado a GitHub Releases (Zetawwl/IntiEncarta)
   const updateBtn = document.getElementById("btn-check-updates") as HTMLButtonElement | null;
   const statusEl = document.getElementById("settings-update-status");
+
+  const bindExternalLinks = (container: HTMLElement) => {
+    container.querySelectorAll<HTMLAnchorElement>("a[data-external-url]").forEach((anchor) => {
+      anchor.addEventListener("click", (e) => {
+        e.preventDefault();
+        const targetUrl = anchor.dataset.externalUrl || anchor.href;
+        void openExternalUrl(targetUrl);
+      });
+    });
+  };
 
   updateBtn?.addEventListener("click", async () => {
     if (!statusEl || !info) return;
     updateBtn.disabled = true;
     updateBtn.textContent = "Comprobando...";
     statusEl.className = "settings-update-status status-checking";
-    statusEl.textContent = `Verificando si existen actualizaciones más recientes que v${info.version}...`;
+    statusEl.textContent = `Consultando GitHub Releases para comparar con v${info.version}...`;
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      await new Promise((r) => setTimeout(r, 350));
+      await new Promise((r) => setTimeout(r, 250));
 
       if (!navigator.onLine) {
+        clearTimeout(timer);
         statusEl.className = "settings-update-status status-offline";
         statusEl.textContent = `Sin conexión a internet. Estás usando la versión v${info.version} (modo sin conexión activo).`;
         return;
       }
 
-      if (UPDATE_MANIFEST_URL) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 5000);
-        try {
-          const resp = await fetch(UPDATE_MANIFEST_URL, { signal: controller.signal });
-          clearTimeout(timer);
-          if (!resp.ok) {
-            throw new Error(`HTTP ${resp.status}`);
-          }
-          const data = (await resp.json()) as { version?: string };
-          const latest = data.version?.trim() || info.version;
-          const timeStr = new Date().toLocaleTimeString("es-ES");
-          if (compareSemver(info.version, latest) < 0) {
-            statusEl.className = "settings-update-status status-available";
-            statusEl.textContent = `¡Nueva versión disponible: v${latest}! (Comprobado a las ${timeStr}).`;
-          } else {
-            statusEl.className = "settings-update-status status-uptodate";
-            statusEl.textContent = `✓ Ya tienes la última versión disponible de IntiEncarta (v${info.version}). Comprobado a las ${timeStr}.`;
-          }
-        } catch (_) {
-          clearTimeout(timer);
-          statusEl.className = "settings-update-status status-offline";
-          statusEl.textContent = `No se pudo contactar con el servidor de actualizaciones. Versión actual instalada: v${info.version}.`;
-        }
-      } else {
-        const timeStr = new Date().toLocaleTimeString("es-ES");
-        statusEl.className = "settings-update-status status-uptodate";
-        statusEl.textContent = `✓ Ya estás en la última versión disponible (v${info.version}). Comprobado a las ${timeStr}.`;
+      const resp = await fetch(GITHUB_RELEASES_LATEST_URL, {
+        headers: { Accept: "application/vnd.github+json" },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (resp.status === 404) {
+        statusEl.className = "settings-update-status status-offline";
+        statusEl.innerHTML = `
+          <div>Aún no hay lanzamientos publicados en GitHub (versión local instalada: <strong>v${esc(info.version)}</strong>).</div>
+          <div class="settings-update-actions">
+            <a href="${GITHUB_RELEASES_PAGE_URL}"
+               data-external-url="${GITHUB_RELEASES_PAGE_URL}"
+               class="settings-release-link"
+               target="_blank"
+               rel="noopener noreferrer">
+              Abrir lanzamientos en GitHub ↗
+            </a>
+          </div>
+        `;
+        bindExternalLinks(statusEl);
+        return;
       }
+
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+
+      const data = (await resp.json()) as GitHubReleaseLatest;
+      const rawTag = (data.tag_name || data.name || "").trim();
+      const latestVersion = rawTag.replace(/^v/i, "") || info.version;
+      const displayTag = rawTag
+        ? /^v/i.test(rawTag)
+          ? rawTag
+          : `v${rawTag}`
+        : `v${latestVersion}`;
+      const timeStr = new Date().toLocaleTimeString("es-ES");
+
+      const appImageAsset = (data.assets || []).find(
+        (asset) =>
+          isSafeHttpsUrl(asset.browser_download_url) &&
+          ((asset.name || "").toLowerCase().endsWith(".appimage") ||
+            asset.browser_download_url.toLowerCase().endsWith(".appimage"))
+      );
+      const releasePageUrl = isSafeHttpsUrl(data.html_url)
+        ? data.html_url
+        : GITHUB_RELEASES_PAGE_URL;
+      const notesBody = (data.body || "").trim();
+
+      if (compareSemver(info.version, latestVersion) < 0) {
+        statusEl.className = "settings-update-status status-available";
+        const downloadUrl =
+          appImageAsset && isSafeHttpsUrl(appImageAsset.browser_download_url)
+            ? appImageAsset.browser_download_url
+            : releasePageUrl;
+        const downloadLabel =
+          appImageAsset && isSafeHttpsUrl(appImageAsset.browser_download_url)
+            ? `⬇️ Descargar ${appImageAsset.name || `IntiEncarta ${displayTag} (.AppImage)`}${formatAssetSizeMb(appImageAsset.size)}`
+            : `⬇️ Descargar ${displayTag} en GitHub`;
+
+        const notesHtml = notesBody
+          ? `<div class="settings-update-notes">${esc(notesBody)}</div>`
+          : "";
+
+        statusEl.innerHTML = `
+          <div class="settings-update-header">
+            <strong>🎉 ¡Nueva versión disponible: ${esc(displayTag)}!</strong>
+            <span class="settings-update-meta">Instalada: v${esc(info.version)} · Comprobado a las ${esc(timeStr)}</span>
+          </div>
+          ${notesHtml}
+          <div class="settings-update-actions">
+            <a href="${esc(downloadUrl)}"
+               data-external-url="${esc(downloadUrl)}"
+               class="settings-download-release-btn"
+               id="btn-download-update"
+               target="_blank"
+               rel="noopener noreferrer">
+              ${esc(downloadLabel)}
+            </a>
+            <a href="${esc(releasePageUrl)}"
+               data-external-url="${esc(releasePageUrl)}"
+               class="settings-release-link"
+               target="_blank"
+               rel="noopener noreferrer">
+              Ver en GitHub Releases ↗
+            </a>
+          </div>
+        `;
+        bindExternalLinks(statusEl);
+      } else {
+        statusEl.className = "settings-update-status status-uptodate";
+        statusEl.innerHTML = `
+          <div>✓ Ya tienes la última versión disponible de IntiEncarta (<strong>${esc(displayTag)}</strong>). Comprobado a las ${esc(timeStr)}.</div>
+          <div class="settings-update-actions">
+            <a href="${esc(releasePageUrl)}"
+               data-external-url="${esc(releasePageUrl)}"
+               class="settings-release-link"
+               target="_blank"
+               rel="noopener noreferrer">
+              Ver lanzamiento ${esc(displayTag)} en GitHub ↗
+            </a>
+          </div>
+        `;
+        bindExternalLinks(statusEl);
+      }
+    } catch (_) {
+      clearTimeout(timer);
+      statusEl.className = "settings-update-status status-offline";
+      statusEl.textContent = `No se pudo contactar con GitHub Releases. Versión actual instalada: v${info.version}.`;
     } finally {
       updateBtn.disabled = false;
       updateBtn.textContent = "Buscar actualizaciones";

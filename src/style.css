@@ -5120,6 +5120,73 @@ body.dd-dragging-active * {
   color: #4a148c;
 }
 
+.settings-update-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.settings-update-meta {
+  font-size: 0.78rem;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.settings-update-notes {
+  margin-top: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(123, 31, 162, 0.22);
+  color: #37474f;
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.settings-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  margin-top: 0.6rem;
+}
+
+.settings-download-release-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.9rem;
+  border-radius: 8px;
+  border: 2px solid #4a148c;
+  background: linear-gradient(180deg, #ab47bc 0%, #7b1fa2 65%, #6a1b9a 100%);
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 800;
+  text-decoration: none;
+  box-shadow: 0 2px 5px rgba(74, 20, 140, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: transform 0.12s, filter 0.12s;
+}
+
+.settings-download-release-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+}
+
+.settings-release-link {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #1565c0;
+  text-decoration: underline;
+}
+
+.settings-release-link:hover {
+  color: #0d47a1;
+}
+
 .settings-modal-footer {
   padding: 0.7rem 1.25rem;
   border-top: 1.5px solid #ebdec2;

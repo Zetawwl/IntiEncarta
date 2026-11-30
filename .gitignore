@@ -9,9 +9,19 @@
 *.EIT
 *.kdc
 *.KDC
+*.wma
+*.WMA
+*.wmv
+*.WMV
+*.cab
+*.CAB
+*.its
+*.ITS
+*.chm
+*.CHM
 00_encarta_clasico/
 temp_extract/
-packs/00_*/
+packs/
 
 # Entornos y compilados
 .venv/
@@ -21,6 +31,7 @@ __pycache__/
 *.o
 *.so
 *.bin
+*.AppImage
 build/
 target/
 node_modules/

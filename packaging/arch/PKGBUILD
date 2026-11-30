@@ -1,10 +1,10 @@
-# Maintainer: IntiEncarta Project <https://github.com/intiencarta/inti-encarta>
+# Maintainer: Zetawwl <https://github.com/Zetawwl/IntiEncarta>
 pkgname=inti-encarta
 pkgver=0.1.0
 pkgrel=1
 pkgdesc="Enciclopedia interactiva modular y offline nativa para Linux (Tauri v2 + Rust + Ruffle WASM)"
 arch=('x86_64')
-url="https://github.com/intiencarta/inti-encarta"
+url="https://github.com/Zetawwl/IntiEncarta"
 license=('GPL-3.0-or-later')
 depends=(
   'webkit2gtk-4.1'
