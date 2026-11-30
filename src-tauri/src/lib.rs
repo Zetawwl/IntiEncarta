@@ -9,7 +9,81 @@ use tauri::Manager;
 
 pub struct AppState {
     pub db: Mutex<Connection>,
+    pub packs_dir: std::path::PathBuf,
     pub pack_dir: std::path::PathBuf,
+}
+
+/// Resuelve rutas multimedia de cualquier paquete activo dentro de `~/.local/share/inti-encarta/packs/`
+fn resolve_protocol_asset(packs_dir: &std::path::Path, clean_req: &str) -> std::path::PathBuf {
+    let classic_dir = packs_dir.join("00_encarta_clasico");
+    let clean = clean_req.trim_start_matches('/');
+
+    // Evitar path traversal
+    if clean.split('/').any(|seg| seg == "..") {
+        return classic_dir.join("__invalid__");
+    }
+
+    // 1. Ruta explícita con prefijo packs/<pack_id>/... (ej. packs/01_expansion_ciencia_moderna/media/...)
+    if let Some(pos) = clean.find("packs/") {
+        let after_packs = &clean[pos + "packs/".len()..];
+        let direct = packs_dir.join(after_packs);
+        if direct.is_file() {
+            return direct;
+        }
+        if let Some((pack_id, rel)) = after_packs.split_once('/') {
+            let p_dir = packs_dir.join(pack_id);
+            if p_dir.is_dir() {
+                if let Some(found) = commands::resolve_minigame_file(&p_dir, rel) {
+                    return found;
+                }
+            }
+        }
+    }
+
+    // 2. Ruta que inicia directamente con <pack_id>/...
+    if let Some((first, rest)) = clean.split_once('/') {
+        let candidate_pack = packs_dir.join(first);
+        if candidate_pack.is_dir() {
+            let direct = candidate_pack.join(rest);
+            if direct.is_file() {
+                return direct;
+            }
+        }
+    }
+
+    // 3. Ruta relativa en el paquete clásico (retrocompatibilidad media/ui/..., media/images/..., etc.)
+    let classic_file = classic_dir.join(clean);
+    if classic_file.is_file() {
+        return classic_file;
+    }
+    if let Some(found) = commands::resolve_minigame_file(&classic_dir, clean) {
+        return found;
+    }
+
+    // 4. Buscar en cualquier otro paquete instalado dentro de packs_dir
+    if let Ok(entries) = std::fs::read_dir(packs_dir) {
+        for entry in entries.flatten() {
+            let p_dir = entry.path();
+            if !p_dir.is_dir() || p_dir == classic_dir {
+                continue;
+            }
+            let direct = p_dir.join(clean);
+            if direct.is_file() {
+                return direct;
+            }
+            if let Some(found) = commands::resolve_minigame_file(&p_dir, clean) {
+                return found;
+            }
+        }
+    }
+
+    // 5. Fallback absoluto restringido dentro de packs_dir
+    let abs = std::path::PathBuf::from("/").join(clean);
+    if abs.starts_with(packs_dir) && abs.is_file() {
+        return abs;
+    }
+
+    classic_file
 }
 
 /// Decodificador de percent-encoding sin dependencias externas
@@ -34,39 +108,18 @@ fn percent_decode(s: &str) -> String {
 pub fn run() {
     env_logger::init();
 
-    // Ruta canónica del pack de contenido para el custom protocol inti://
-    let protocol_pack_dir = dirs::data_dir()
+    // Ruta canónica de paquetes para el custom protocol inti://
+    let protocol_packs_dir = dirs::data_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("/home/zetawwl/.local/share"))
-        .join("inti-encarta/packs/00_encarta_clasico");
+        .join("inti-encarta/packs");
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
-        // Protocolo nativo inti:// para servir recursos multimedia locales directamente a WebKit2GTK
+        // Protocolo nativo inti:// multipaquete para servir recursos locales a WebKit2GTK
         .register_uri_scheme_protocol("inti", move |_app, request| {
             let path_str = request.uri().path();
             let decoded = percent_decode(path_str);
-            let clean = decoded.trim_start_matches('/');
-
-            // Extraer parte relativa si la ruta incluía el prefijo completo del pack
-            let relative = if let Some(pos) = clean.find("packs/00_encarta_clasico/") {
-                &clean[pos + "packs/00_encarta_clasico/".len()..]
-            } else {
-                clean
-            };
-
-            let file_path = protocol_pack_dir.join(relative);
-            let resolved_path = if file_path.exists() && file_path.is_file() {
-                file_path
-            } else if let Some(found) = commands::resolve_minigame_file(&protocol_pack_dir, relative) {
-                found
-            } else {
-                let abs = std::path::PathBuf::from("/").join(clean);
-                if abs.exists() && abs.is_file() {
-                    abs
-                } else {
-                    file_path
-                }
-            };
+            let resolved_path = resolve_protocol_asset(&protocol_packs_dir, &decoded);
 
             match std::fs::read(&resolved_path) {
                 Ok(data) => {
@@ -111,12 +164,13 @@ pub fn run() {
                 .expect("No se pudo obtener XDG_DATA_HOME")
                 .join("inti-encarta");
             let db_path = data_dir.join("catalog.db");
-            let pack_dir = data_dir.join("packs/00_encarta_clasico");
+            let packs_dir = data_dir.join("packs");
+            let pack_dir = packs_dir.join("00_encarta_clasico");
 
             if !db_path.exists() {
                 return Err(format!(
                     "No se encontró catalog.db en {:?}. \
-                     Ejecuta primero scripts/extract_and_convert.py para importar tu ISO.",
+                     Ejecuta primero scripts/extract_and_convert.py o scripts/pack_builder.py.",
                     db_path
                 ).into());
             }
@@ -132,8 +186,12 @@ pub fn run() {
                 PRAGMA mmap_size=268435456;
             ").unwrap();
 
+            commands::ensure_multi_pack_schema(&conn, &packs_dir)
+                .expect("Error migrando esquema multipaquete");
+
             app.manage(AppState {
                 db: Mutex::new(conn),
+                packs_dir,
                 pack_dir,
             });
 
@@ -154,6 +212,8 @@ pub fn run() {
             commands::get_iax_content,
             commands::get_minigame_bytes,
             commands::get_app_info,
+            commands::get_packs,
+            commands::toggle_pack,
         ])
         .run(tauri::generate_context!())
         .expect("Error iniciando IntiEncarta");

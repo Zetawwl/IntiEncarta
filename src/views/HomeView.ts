@@ -5,6 +5,10 @@ import { renderIntiEmblemSvg } from "../utils/intiLogo";
 
 const categoriesCache = new Map<string, Category[]>();
 
+export function clearHomeCategoriesCache(): void {
+  categoriesCache.clear();
+}
+
 export async function HomeView(): Promise<string> {
   const worlds = await api.getWorlds();
 

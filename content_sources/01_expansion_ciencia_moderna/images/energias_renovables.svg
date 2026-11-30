@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500">
+  <defs>
+    <linearGradient id="day" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#bae6fd"/>
+      <stop offset="100%" stop-color="#f0fdf4"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="500" rx="24" fill="url(#day)"/>
+  <circle cx="130" cy="110" r="52" fill="#facc15" stroke="#f59e0b" stroke-width="6"/>
+  <text x="430" y="48" text-anchor="middle" font-family="sans-serif" font-size="25" font-weight="bold" fill="#0f172a">Energías renovables y almacenamiento limpio</text>
+
+  <!-- Colina verde -->
+  <path d="M0,365 Q240,305 500,350 T800,340 L800,500 L0,500 Z" fill="#86efac"/>
+  <path d="M0,410 Q380,375 800,415 L800,500 L0,500 Z" fill="#4ade80"/>
+
+  <!-- Panel solar -->
+  <polygon points="95,380 250,335 300,385 145,430" fill="#1d4ed8" stroke="#e2e8f0" stroke-width="4"/>
+  <line x1="197" y1="382" x2="197" y2="440" stroke="#475569" stroke-width="10"/>
+  <line x1="172" y1="358" x2="222" y2="408" stroke="#93c5fd" stroke-width="2"/>
+  <line x1="120" y1="405" x2="275" y2="360" stroke="#93c5fd" stroke-width="2"/>
+  <text x="197" y="468" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="bold" fill="#14532d">Energía solar</text>
+
+  <!-- Aerogeneradores -->
+  <line x1="470" y1="195" x2="470" y2="385" stroke="#f8fafc" stroke-width="12"/>
+  <circle cx="470" cy="195" r="10" fill="#334155"/>
+  <path d="M470,195 L462,115 L478,115 Z" fill="#ffffff" stroke="#94a3b8" stroke-width="2"/>
+  <path d="M470,195 L540,235 L532,248 Z" fill="#ffffff" stroke="#94a3b8" stroke-width="2"/>
+  <path d="M470,195 L400,235 L408,248 Z" fill="#ffffff" stroke="#94a3b8" stroke-width="2"/>
+  <text x="470" y="425" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="bold" fill="#14532d">Energía eólica</text>
+
+  <!-- Batería / red -->
+  <rect x="615" y="260" width="110" height="125" rx="14" fill="#ffffff" stroke="#15803d" stroke-width="4"/>
+  <rect x="645" y="246" width="50" height="16" rx="4" fill="#15803d"/>
+  <polygon points="676,282 645,326 670,326 658,365 698,314 672,314" fill="#f59e0b"/>
+  <text x="670" y="425" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="bold" fill="#14532d">Baterías y red</text>
+</svg>

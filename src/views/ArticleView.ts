@@ -31,6 +31,11 @@ export async function ArticleView(articleId: string): Promise<string> {
             <a href="#/world/${article.world_id}">${esc(article.world_name)}</a>
             <span>›</span>
             <a href="#/category/${article.category_id}?world=${article.world_id}">${esc(article.category_name)}</a>
+            ${
+              article.pack_id && article.pack_id !== "00_encarta_clasico"
+                ? `<span class="expansion-pack-pill">✨ ${esc(article.pack_name || article.pack_id)}</span>`
+                : ""
+            }
           </nav>
           <h1 class="classic-orange-title">${esc(article.title)}</h1>
         </div>

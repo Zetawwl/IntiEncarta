@@ -21,6 +21,7 @@ pub struct Category {
     pub world_id: String,
     pub world_name: String,
     pub article_count: i64,
+    pub pack_id: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -37,6 +38,7 @@ pub struct ArticleSummary {
     pub has_video: bool,
     pub has_audio: bool,
     pub thumb_path: Option<String>,
+    pub pack_id: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -63,6 +65,8 @@ pub struct Article {
     pub word_count: Option<i64>,
     pub html: String,
     pub media_refs: Vec<MediaRef>,
+    pub pack_id: String,
+    pub pack_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -74,6 +78,22 @@ pub struct SearchResult {
     pub snippet: String,
     pub has_images: bool,
     pub thumb_path: Option<String>,
+    pub pack_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct PackInfo {
+    pub pack_id: String,
+    pub name: String,
+    pub version: String,
+    pub language: String,
+    pub description: String,
+    pub author: String,
+    pub enabled: bool,
+    pub total_articles: i64,
+    pub total_categories: i64,
+    pub total_minigames: i64,
+    pub is_builtin_classic: bool,
 }
 
 /// Mapa de colores e iconos para los 10 mundos temáticos

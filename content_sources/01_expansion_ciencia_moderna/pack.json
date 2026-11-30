@@ -1,0 +1,9 @@
+{
+  "pack_id": "01_expansion_ciencia_moderna",
+  "name": "Ciencia y Tecnología Moderna",
+  "version": "1.0.0",
+  "language": "es-ES",
+  "description": "Paquete educativo moderno sobre programación básica, robótica, astronomía actual y ecología sostenible.",
+  "author": "Proyecto IntiEncarta",
+  "license": "CC BY-SA 4.0"
+}

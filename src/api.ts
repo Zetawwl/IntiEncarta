@@ -18,6 +18,7 @@ export interface Category {
   world_id: string;
   world_name: string;
   article_count: number;
+  pack_id?: string;
 }
 
 export interface ArticleSummary {
@@ -33,6 +34,7 @@ export interface ArticleSummary {
   has_video: boolean;
   has_audio: boolean;
   thumb_path: string | null;
+  pack_id?: string;
 }
 
 export interface MediaRef {
@@ -57,6 +59,8 @@ export interface Article {
   word_count: number | null;
   html: string;
   media_refs: MediaRef[];
+  pack_id?: string;
+  pack_name?: string | null;
 }
 
 export interface SearchResult {
@@ -67,6 +71,21 @@ export interface SearchResult {
   snippet: string;
   has_images: boolean;
   thumb_path: string | null;
+  pack_id?: string;
+}
+
+export interface PackInfo {
+  pack_id: string;
+  name: string;
+  version: string;
+  language: string;
+  description: string;
+  author: string;
+  enabled: boolean;
+  total_articles: number;
+  total_categories: number;
+  total_minigames: number;
+  is_builtin_classic: boolean;
 }
 
 export interface MinigameItem {
@@ -96,6 +115,8 @@ export interface AppInfo {
   total_categories: number;
   total_minigames: number;
   pack_path: string;
+  packs_count?: number;
+  active_packs_count?: number;
 }
 
 // ── Funciones de API ────────────────────────────────────────────────────────
@@ -152,21 +173,30 @@ export const api = {
   getAppInfo(): Promise<AppInfo> {
     return invoke<AppInfo>("get_app_info");
   },
+
+  getPacks(): Promise<PackInfo[]> {
+    return invoke<PackInfo[]>("get_packs");
+  },
+
+  togglePack(packId: string, enabled: boolean): Promise<PackInfo[]> {
+    return invoke<PackInfo[]>("toggle_pack", { packId, enabled });
+  },
 };
 
 /**
- * Convierte cualquier ruta multimedia a URL del protocolo nativo inti://
+ * Convierte cualquier ruta multimedia de cualquier pack a URL del protocolo nativo inti://
  * Ejemplo:
- *   "media/images/0010224f.webp" -> "inti://localhost/media/images/0010224f.webp"
- *   "/home/.../packs/00_encarta_clasico/media/images/0010224f.webp" -> "inti://localhost/media/images/0010224f.webp"
+ *   "/home/.../packs/01_expansion_ciencia_moderna/media/images/algo.webp"
+ *     -> "inti://localhost/packs/01_expansion_ciencia_moderna/media/images/algo.webp"
+ *   "media/images/0010224f.webp"
+ *     -> "inti://localhost/media/images/0010224f.webp"
  */
 export function assetUrl(path: string | null | undefined): string {
   if (!path) return "";
   if (path.startsWith("inti://")) return path;
 
-  const packMarker = "packs/00_encarta_clasico/";
-  const idx = path.indexOf(packMarker);
-  const cleanPath = idx !== -1 ? path.slice(idx + packMarker.length) : path.replace(/^\/+/, "");
+  const packsIdx = path.indexOf("packs/");
+  const cleanPath = packsIdx !== -1 ? path.slice(packsIdx) : path.replace(/^\/+/, "");
 
   return `inti://localhost/${cleanPath}`;
 }

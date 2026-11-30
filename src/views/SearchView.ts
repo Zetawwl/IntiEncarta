@@ -20,6 +20,7 @@ export async function SearchView(query: string): Promise<string> {
   const cards = results
     .map((r) => {
       const thumb = r.thumb_path ? assetUrl(r.thumb_path) : "";
+      const isExpansion = Boolean(r.pack_id && r.pack_id !== "00_encarta_clasico");
       const imgEl = thumb
         ? `<img src="${thumb}" alt="${esc(r.title)}" class="search-thumb" loading="lazy" />`
         : `<div class="search-thumb placeholder">📄</div>`;
@@ -28,7 +29,10 @@ export async function SearchView(query: string): Promise<string> {
           ${imgEl}
           <div class="search-card-body">
             <h3 class="search-card-title">${esc(r.title)}</h3>
-            <div class="search-card-meta">${esc(r.world_name)} › ${esc(r.category_name)}</div>
+            <div class="search-card-meta">
+              ${esc(r.world_name)} › ${esc(r.category_name)}
+              ${isExpansion ? `<span class="expansion-pack-pill">✨ Expansión</span>` : ""}
+            </div>
             <p class="search-snippet">${r.snippet}</p>
           </div>
         </a>`;

@@ -94,12 +94,12 @@
 5. [x] Hacer clicables todas las tarjetas de "Juega y aprende" y conectar filtros por áreas de actividades (Explora el mundo, Juegos de palabras, Naturaleza en acción, etc.).
 6. [x] Pulir motores interactivos nativos adicionales para arrastrar elementos (`DragDrop`), emparejar (`MatchGame`) y tableros con dados (`BGAControl`).
 
-### Fase 5: Herramientas de Creación y Expansión Educativa [SIGUIENTE]
-1. Crear herramienta CLI o gráfica ("Pack Builder") para convertir Markdown + multimedia en un paquete válido para `/packs/`.
-2. Desarrollar el primer paquete de expansión moderno (Programación Básica, Robótica, Astronomía actual, Ecología).
-3. Integrar soporte opcional para TTS local (como Piper TTS) para narraciones automáticas.
+### Fase 5: Herramientas de Creación y Expansión Educativa [COMPLETADA]
+1. [x] Crear herramienta CLI o gráfica ("Pack Builder") para convertir Markdown + multimedia en un paquete válido para `/packs/` (`scripts/pack_builder.py`).
+2. [x] Desarrollar el primer paquete de expansión moderno (Programación Básica, Robótica, Astronomía actual, Ecología) en `content_sources/01_expansion_ciencia_moderna/`.
+3. [x] Integrar soporte opcional para TTS local (como Piper TTS o `espeak-ng`) para narraciones automáticas y soporte multipaquete en backend/frontend.
 
-### Fase 6: Asistente de Instalación (ISO Importer) y Pulido UX
+### Fase 6: Asistente de Instalación (ISO Importer) y Pulido UX [SIGUIENTE]
 1. Integrar el script de la Fase 1 en una pantalla de bienvenida gráfica ("Selecciona tu ISO para comenzar").
 2. Añadir barra de progreso, escalado HiDPI y controles de volumen independientes.
 
@@ -116,6 +116,7 @@
 - **Fase 2 — Motor de Indexación y Sistema de Paquetes: CERRADA Y COMPLETADA (100%).**
 - **Fase 3 — Prototipo del Motor Gráfico e Interfaz (MVP): CERRADA Y COMPLETADA (100%).**
 - **Fase 4 — Recreación y Reproducción de Minijuegos y Actividades Interactivas: CERRADA Y COMPLETADA (100%).**
+- **Fase 5 — Herramientas de Creación y Expansión Educativa: CERRADA Y COMPLETADA (100%).**
 
 ### Métricas Oficiales de la Extracción Completa (`~/.local/share/inti-encarta/`)
 - **Artículos:** 749 artículos completos (100% de Mi Primera Encarta) en JSON y HTML5 semántico limpio (`packs/00_encarta_clasico/articles/*.json`).
@@ -200,10 +201,14 @@
    12. **Menú Azul Ampliado, Configuración y Cierre Oficial de Fase 4:**
       - **Panel azul ampliado en portada (`HomeView.ts` + `style.css`):** Aumento del panel central `.home-hover-menu` (`max-width: 640px`, `min-height: clamp(460px, 76vh, 670px)`), espaciado generoso, tipografía más grande e iconos de `40px` en subcategorías de la portada.
       - **Botón y modal de Configuración (`NavBar.ts`, `SettingsModal.ts`, `commands.rs`, `lib.rs`, `api.ts`, `main.ts`):** Botón circular verde lima `#btn-settings` con engranaje SVG visible en la esquina superior derecha de toda la aplicación y modal con tres secciones: selector de **Idioma** (Español activo y extensible), **Información de versión** en vivo desde Rust (`get_app_info`: `CARGO_PKG_VERSION`, stack nativo y estado/estadísticas de `manifest.json` + `catalog.db`) y **Actualizaciones** (`Buscar actualizaciones` con comprobación offline-first y comparador semver).
+   13. **Soporte Multipaquetes, Pack Builder (`scripts/pack_builder.py`) y Primer Paquete Moderno (Cierre Fase 5):**
+      - **Motor Multipaquetes (`db.rs`, `lib.rs`, `commands.rs`, `api.ts`, `SettingsModal.ts`):** Migración retrocompatible automática de `catalog.db` (`pack_id` en `articles`, `categories` y `media` más tabla `pack_settings`), resolución dinámica de activos `inti://localhost/packs/<pack_id>/...` para múltiples paquetes coexistiendo simultáneamente y gestión activar/desactivar paquetes en vivo desde Configuración (`get_packs`, `toggle_pack`) con insignias visuales de expansión en `CategoryView`, `ArticleView` y `SearchView`.
+      - **Conversor CLI Pack Builder (`scripts/pack_builder.py`):** Compila carpetas Markdown (frontmatter YAML/JSON) + multimedia local con conversión automática vía `ffmpeg`/`rsvg-convert`/`magick` a `.webp`, `.ogg` y `.webm`, indexación FTS5 idempotente por `pack_id`, validación de 0 enlaces rotos y soporte opcional `--tts` (`piper` / `espeak-ng`).
+      - **Paquete `01_expansion_ciencia_moderna` (`content_sources/01_expansion_ciencia_moderna/`):** 8 artículos educativos originales en español con 8 diagramas vectoriales propios compilados e indexados en `~/.local/share/inti-encarta/packs/01_expansion_ciencia_moderna/` (Programación Básica, Robótica, Astronomía actual y Ecología moderna).
 
 ### Bloqueos activos
-- Ninguno. Las Fases 1, 2, 3 y 4 están concluidas con éxito total (100%).
-- **Siguiente paso:** Iniciar Fase 5 (herramienta Pack Builder y primer paquete de expansión educativo).
+- Ninguno. Las Fases 1, 2, 3, 4 y 5 están concluidas con éxito total (100%).
+- **Siguiente paso:** Iniciar Fase 6 (Asistente gráfico de importación de ISO y pulido UX HiDPI/audio).
 
 ---
 

@@ -67,13 +67,15 @@ export function renderClassicCategoryExplorer(opts: {
   const gridTiles = articles
     .map((a) => {
       const thumb = a.thumb_path ? assetUrl(a.thumb_path) : "";
+      const isExpansion = Boolean(a.pack_id && a.pack_id !== "00_encarta_clasico");
       const imgEl = thumb
         ? `<img src="${thumb}" alt="${esc(a.title)}" class="encarta-tile-img" loading="lazy" />`
         : `<div class="encarta-tile-placeholder">📄</div>`;
       return `
-        <a href="#/article/${a.id}" class="encarta-grid-tile" title="${esc(a.title)}">
+        <a href="#/article/${a.id}" class="encarta-grid-tile ${isExpansion ? "tile-expansion-pack" : ""}" title="${esc(a.title)}">
           <div class="encarta-tile-thumb-box">
             ${imgEl}
+            ${isExpansion ? `<span class="tile-pack-badge" title="Paquete de expansión">✨</span>` : ""}
           </div>
           <span class="encarta-tile-label">${esc(a.title)}</span>
         </a>`;

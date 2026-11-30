@@ -1,5 +1,6 @@
 // src/components/SettingsModal.ts — Modal de Configuración de IntiEncarta
-import { api, type AppInfo } from "../api";
+import { api, type AppInfo, type PackInfo } from "../api";
+import { clearHomeCategoriesCache } from "../views/HomeView";
 
 interface LanguageOption {
   code: string;
@@ -135,7 +136,18 @@ export async function openSettingsModal(): Promise<void> {
           </div>
         </div>
 
-        <!-- 3. Actualizaciones -->
+        <!-- 3. Paquetes educativos instalados -->
+        <div class="settings-section">
+          <div class="settings-section-head">
+            <h3>📚 Paquetes educativos instalados</h3>
+            <span class="settings-pill-badge" id="settings-packs-count">Cargando...</span>
+          </div>
+          <div class="settings-packs-list" id="settings-packs-list">
+            <p class="settings-help-text">Buscando paquetes en ~/.local/share/inti-encarta/packs/...</p>
+          </div>
+        </div>
+
+        <!-- 4. Actualizaciones -->
         <div class="settings-section">
           <div class="settings-section-head">
             <h3>🔄 Actualizaciones</h3>
@@ -174,63 +186,140 @@ export async function openSettingsModal(): Promise<void> {
     saveLanguage(langSelect.value);
   });
 
-  // Cargar información real desde Rust/Tauri (Cargo.toml + manifest.json + catalog.db)
-  let info = cachedAppInfo;
-  if (!info) {
-    try {
-      info = await api.getAppInfo();
-      cachedAppInfo = info;
-    } catch (_) {
-      info = {
-        app_name: "IntiEncarta",
-        version: "0.1.0",
-        platform: "linux",
-        stack: "Tauri v2 · Rust + TypeScript + SQLite FTS5 + Ruffle WASM",
-        pack_id: "00_encarta_clasico",
-        pack_name: "Paquete clásico",
-        pack_version: "1.0.0",
-        pack_installed: true,
-        total_articles: 749,
-        total_categories: 61,
-        total_minigames: 1011,
-        pack_path: "~/.local/share/inti-encarta/packs/00_encarta_clasico",
-      };
-    }
+  // Cargar información real y paquetes instalados desde Rust/Tauri
+  let info: AppInfo;
+  try {
+    info = await api.getAppInfo();
+    cachedAppInfo = info;
+  } catch (_) {
+    info = cachedAppInfo || {
+      app_name: "IntiEncarta",
+      version: "0.1.0",
+      platform: "linux",
+      stack: "Tauri v2 · Rust + TypeScript + SQLite FTS5 + Ruffle WASM",
+      pack_id: "00_encarta_clasico",
+      pack_name: "IntiEncarta Clásico",
+      pack_version: "1.0.0",
+      pack_installed: true,
+      total_articles: 749,
+      total_categories: 61,
+      total_minigames: 1011,
+      pack_path: "~/.local/share/inti-encarta/packs",
+      packs_count: 1,
+      active_packs_count: 1,
+    };
   }
 
-  const versionBadge = document.getElementById("settings-version-badge");
-  const infoGrid = document.getElementById("settings-info-grid");
-  if (versionBadge) {
-    versionBadge.textContent = `v${info.version}`;
-  }
-  if (infoGrid) {
-    const packStatusClass = info.pack_installed ? "pack-status-ok" : "pack-status-missing";
-    const packStatusText = info.pack_installed ? "Instalado y activo" : "No detectado";
-    infoGrid.innerHTML = `
-      <div class="settings-info-row">
-        <span class="settings-info-key">Aplicación:</span>
-        <span class="settings-info-val"><strong>${esc(info.app_name)} v${esc(info.version)}</strong></span>
-      </div>
-      <div class="settings-info-row">
-        <span class="settings-info-key">Stack nativo:</span>
-        <span class="settings-info-val">${esc(info.stack)}</span>
-      </div>
-      <div class="settings-info-row">
-        <span class="settings-info-key">Sistema:</span>
-        <span class="settings-info-val">${esc(info.platform)}</span>
-      </div>
-      <div class="settings-info-row">
-        <span class="settings-info-key">Paquete de contenido:</span>
-        <span class="settings-info-val">
-          <span class="settings-pack-pill ${packStatusClass}">${packStatusText}</span>
-          <span>${esc(info.pack_id)} (v${esc(info.pack_version)})</span>
-        </span>
-      </div>
-      <div class="settings-info-row">
-        <span class="settings-info-key">Acervo indexado:</span>
-        <span class="settings-info-val">${info.total_articles.toLocaleString("es-ES")} artículos · ${info.total_categories} categorías · ${info.total_minigames.toLocaleString("es-ES")} actividades</span>
-      </div>
-    `;
+  const renderAppSummary = (curInfo: AppInfo) => {
+    const versionBadge = document.getElementById("settings-version-badge");
+    const infoGrid = document.getElementById("settings-info-grid");
+    if (versionBadge) {
+      versionBadge.textContent = `v${curInfo.version}`;
+    }
+    if (infoGrid) {
+      const packStatusClass = curInfo.pack_installed ? "pack-status-ok" : "pack-status-missing";
+      const packStatusText = curInfo.pack_installed
+        ? `${curInfo.active_packs_count ?? 1} de ${curInfo.packs_count ?? 1} activos`
+        : "Sin paquetes";
+      infoGrid.innerHTML = `
+        <div class="settings-info-row">
+          <span class="settings-info-key">Aplicación:</span>
+          <span class="settings-info-val"><strong>${esc(curInfo.app_name)} v${esc(curInfo.version)}</strong></span>
+        </div>
+        <div class="settings-info-row">
+          <span class="settings-info-key">Stack nativo:</span>
+          <span class="settings-info-val">${esc(curInfo.stack)}</span>
+        </div>
+        <div class="settings-info-row">
+          <span class="settings-info-key">Sistema:</span>
+          <span class="settings-info-val">${esc(curInfo.platform)}</span>
+        </div>
+        <div class="settings-info-row">
+          <span class="settings-info-key">Estado de paquetes:</span>
+          <span class="settings-info-val">
+            <span class="settings-pack-pill ${packStatusClass}">${packStatusText}</span>
+          </span>
+        </div>
+        <div class="settings-info-row">
+          <span class="settings-info-key">Acervo activo total:</span>
+          <span class="settings-info-val">${curInfo.total_articles.toLocaleString("es-ES")} artículos · ${curInfo.total_categories} categorías · ${curInfo.total_minigames.toLocaleString("es-ES")} actividades</span>
+        </div>
+      `;
+    }
+  };
+
+  renderAppSummary(info);
+
+  const renderPacksList = (packs: PackInfo[]) => {
+    const countBadge = document.getElementById("settings-packs-count");
+    const listEl = document.getElementById("settings-packs-list");
+    if (countBadge) {
+      const enabledCount = packs.filter((p) => p.enabled).length;
+      countBadge.textContent = `${enabledCount}/${packs.length} activos`;
+    }
+    if (!listEl) return;
+    if (packs.length === 0) {
+      listEl.innerHTML = `<p class="settings-help-text">No se encontraron paquetes instalados en packs/.</p>`;
+      return;
+    }
+    listEl.innerHTML = packs
+      .map(
+        (p) => `
+      <label class="settings-pack-card ${p.enabled ? "is-enabled" : "is-disabled"}">
+        <div class="settings-pack-meta">
+          <div class="settings-pack-title-row">
+            <strong>${esc(p.name)}</strong>
+            <span class="settings-pack-ver">v${esc(p.version)}</span>
+            ${p.is_builtin_classic ? "" : `<span class="expansion-pack-pill">✨ Expansión</span>`}
+          </div>
+          <div class="settings-pack-stats">
+            ${p.total_articles.toLocaleString("es-ES")} artículos · ${p.total_categories} categorías${
+              p.total_minigames > 0 ? ` · ${p.total_minigames.toLocaleString("es-ES")} actividades` : ""
+            }
+          </div>
+          ${p.description ? `<div class="settings-pack-desc">${esc(p.description)}</div>` : ""}
+        </div>
+        <div class="settings-pack-toggle-wrap">
+          <input type="checkbox"
+                 class="settings-pack-checkbox"
+                 data-pack-id="${esc(p.pack_id)}"
+                 ${p.enabled ? "checked" : ""} />
+          <span class="settings-pack-state">${p.enabled ? "Activo" : "Inactivo"}</span>
+        </div>
+      </label>`
+      )
+      .join("");
+
+    listEl.querySelectorAll<HTMLInputElement>(".settings-pack-checkbox").forEach((cb) => {
+      cb.addEventListener("change", async () => {
+        const packId = cb.dataset.packId;
+        if (!packId) return;
+        cb.disabled = true;
+        try {
+          const updated = await api.togglePack(packId, cb.checked);
+          clearHomeCategoriesCache();
+          cachedAppInfo = await api.getAppInfo();
+          renderAppSummary(cachedAppInfo);
+          renderPacksList(updated);
+          window.dispatchEvent(new HashChangeEvent("hashchange"));
+        } catch (err) {
+          console.error("Error cambiando estado del paquete:", err);
+          cb.checked = !cb.checked;
+        } finally {
+          cb.disabled = false;
+        }
+      });
+    });
+  };
+
+  try {
+    const packs = await api.getPacks();
+    renderPacksList(packs);
+  } catch (_) {
+    const listEl = document.getElementById("settings-packs-list");
+    if (listEl) {
+      listEl.innerHTML = `<p class="settings-help-text">Paquete activo: ${esc(info.pack_name)}</p>`;
+    }
   }
 
   // Botón funcional "Buscar actualizaciones"

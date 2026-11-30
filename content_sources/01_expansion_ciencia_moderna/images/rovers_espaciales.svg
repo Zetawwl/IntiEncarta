@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fed7aa"/>
+      <stop offset="100%" stop-color="#fdba74"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="500" rx="24" fill="url(#sky)"/>
+  <path d="M0,360 Q220,315 440,350 T800,340 L800,500 L0,500 Z" fill="#c2410c"/>
+  <path d="M0,395 Q320,365 800,405 L800,500 L0,500 Z" fill="#9a3412"/>
+  <circle cx="670" cy="95" r="34" fill="#fff7ed" opacity="0.85"/>
+
+  <text x="400" y="46" text-anchor="middle" font-family="sans-serif" font-size="25" font-weight="bold" fill="#431407">Explorador robótico en Marte (Rover)</text>
+
+  <!-- Mástil y cámaras -->
+  <rect x="462" y="135" width="18" height="105" fill="#e2e8f0" stroke="#334155" stroke-width="3"/>
+  <rect x="430" y="102" width="84" height="44" rx="8" fill="#f8fafc" stroke="#1e293b" stroke-width="3"/>
+  <circle cx="456" cy="124" r="11" fill="#0ea5e9" stroke="#0f172a" stroke-width="2"/>
+  <circle cx="490" cy="124" r="8" fill="#334155"/>
+
+  <!-- Cuerpo rover -->
+  <rect x="275" y="232" width="250" height="84" rx="14" fill="#f8fafc" stroke="#334155" stroke-width="4"/>
+  <rect x="305" y="250" width="190" height="42" rx="6" fill="#fef08a" stroke="#ca8a04" stroke-width="2"/>
+  <text x="400" y="277" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="bold" fill="#713f12">Laboratorio autónomo</text>
+
+  <!-- Brazo robótico -->
+  <polyline points="275,268 188,236 145,292" fill="none" stroke="#475569" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="145" cy="296" r="14" fill="#f59e0b" stroke="#78350f" stroke-width="3"/>
+  <path d="M98,358 L175,358 L156,332 L114,335 Z" fill="#7c2d12"/>
+
+  <!-- Ruedas (6 ruedas con suspensión Rocker-Bogie) -->
+  <polyline points="300,316 260,368 355,368" fill="none" stroke="#1e293b" stroke-width="6"/>
+  <polyline points="400,316 400,368" fill="none" stroke="#1e293b" stroke-width="6"/>
+  <polyline points="498,316 455,368 538,368" fill="none" stroke="#1e293b" stroke-width="6"/>
+  <circle cx="260" cy="378" r="28" fill="#1e293b" stroke="#94a3b8" stroke-width="4"/>
+  <circle cx="355" cy="378" r="28" fill="#1e293b" stroke="#94a3b8" stroke-width="4"/>
+  <circle cx="538" cy="378" r="28" fill="#1e293b" stroke="#94a3b8" stroke-width="4"/>
+
+  <text x="145" y="458" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="bold" fill="#ffedd5">Análisis de rocas</text>
+  <text x="400" y="458" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="bold" fill="#ffedd5">Suspensión todo terreno</text>
+  <text x="640" y="180" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="bold" fill="#431407">Cámara láser y visión 3D</text>
+</svg>

@@ -2,16 +2,93 @@
 
 use crate::db::*;
 use crate::AppState;
-use rusqlite::params;
+use rusqlite::{params, Connection};
 use serde_json::Value;
 use tauri::State;
 
-/// Devuelve los 10 mundos temáticos con conteos agregados desde la BD
+/// Garantiza que catalog.db soporte múltiples paquetes con migración retrocompatible
+pub fn ensure_multi_pack_schema(conn: &Connection, packs_dir: &std::path::Path) -> Result<(), String> {
+    for table in &["articles", "categories", "media"] {
+        let mut has_pack_id = false;
+        if let Ok(mut stmt) = conn.prepare(&format!("PRAGMA table_info({})", table)) {
+            if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(1)) {
+                for col in rows.flatten() {
+                    if col == "pack_id" {
+                        has_pack_id = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !has_pack_id {
+            conn.execute(
+                &format!("ALTER TABLE {} ADD COLUMN pack_id TEXT NOT NULL DEFAULT '00_encarta_clasico'", table),
+                [],
+            )
+            .map_err(|e| format!("Error migrando tabla {}: {}", table, e))?;
+        }
+    }
+
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_articles_pack ON articles(pack_id);
+         CREATE INDEX IF NOT EXISTS idx_categories_pack ON categories(pack_id);
+         CREATE TABLE IF NOT EXISTS pack_settings (
+             pack_id TEXT PRIMARY KEY,
+             enabled INTEGER NOT NULL DEFAULT 1
+         );",
+    )
+    .map_err(|e| format!("Error creando tabla pack_settings: {}", e))?;
+
+    if packs_dir.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(packs_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() && p.join("manifest.json").is_file() {
+                    if let Some(pid) = p.file_name().and_then(|n| n.to_str()) {
+                        let _ = conn.execute(
+                            "INSERT OR IGNORE INTO pack_settings (pack_id, enabled) VALUES (?1, 1)",
+                            params![pid],
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn is_pack_enabled(conn: &Connection, pack_id: &str) -> bool {
+    conn.query_row(
+        "SELECT enabled FROM pack_settings WHERE pack_id = ?1",
+        params![pack_id],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|v| v != 0)
+    .unwrap_or(true)
+}
+
+fn resolve_pack_file(packs_dir: &std::path::Path, pack_id: &str, rel: &str) -> String {
+    let clean = rel.trim().trim_start_matches('/');
+    let p = if clean.starts_with("packs/") {
+        packs_dir.join(clean.trim_start_matches("packs/"))
+    } else {
+        packs_dir.join(pack_id).join(clean)
+    };
+    p.to_string_lossy().to_string()
+}
+
+fn read_pack_manifest(pack_dir: &std::path::Path) -> Option<Value> {
+    std::fs::read_to_string(pack_dir.join("manifest.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+}
+
+/// Devuelve los 10 mundos temáticos con conteos agregados de todos los paquetes activos
 #[tauri::command]
 pub fn get_worlds(state: State<AppState>) -> Result<Vec<World>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
 
-    // Mundos en el orden oficial de Mi Primera Encarta
     let ordered_worlds = vec![
         "1121538714", // Paisajes y regiones
         "1121538715", // Los seres vivos
@@ -25,66 +102,69 @@ pub fn get_worlds(state: State<AppState>) -> Result<Vec<World>, String> {
         "1121541368", // Juega y aprende
     ];
 
+    let classic_enabled = is_pack_enabled(&db, "00_encarta_clasico");
     let mut worlds = Vec::new();
     for world_id in &ordered_worlds {
-        let result = db.query_row(
-            "SELECT world_name, COUNT(*) as art_count FROM articles WHERE world_id = ?1 GROUP BY world_name",
-            params![world_id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                ))
-            },
-        );
+        let article_count: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM articles a
+                 WHERE a.world_id = ?1
+                   AND NOT EXISTS (
+                     SELECT 1 FROM pack_settings ps
+                     WHERE ps.pack_id = COALESCE(a.pack_id, '00_encarta_clasico') AND ps.enabled = 0
+                   )",
+                params![world_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
 
-        match result {
-            Ok((world_name, article_count)) => {
-                let cat_count: i64 = db
-                    .query_row(
-                        "SELECT COUNT(*) FROM categories WHERE world_id = ?1",
-                        params![world_id],
-                        |r| r.get(0),
-                    )
-                    .unwrap_or(0);
+        let world_name: String = db
+            .query_row(
+                "SELECT world_name FROM articles a
+                 WHERE a.world_id = ?1
+                   AND NOT EXISTS (
+                     SELECT 1 FROM pack_settings ps
+                     WHERE ps.pack_id = COALESCE(a.pack_id, '00_encarta_clasico') AND ps.enabled = 0
+                   )
+                 LIMIT 1",
+                params![world_id],
+                |r| r.get(0),
+            )
+            .unwrap_or_else(|_| world_name_fallback(world_id).to_string());
 
-                let (icon, color) = world_meta(world_id);
-                worlds.push(World {
-                    id: world_id.to_string(),
-                    name: world_name,
-                    article_count,
-                    category_count: cat_count,
-                    icon: icon.to_string(),
-                    color: color.to_string(),
-                });
-            }
-            Err(_) => {
-                // Mundo sin artículos directos (ej: "Juega y aprende")
-                let cat_count: i64 = db
-                    .query_row(
-                        "SELECT COUNT(*) FROM categories WHERE world_id = ?1",
-                        params![world_id],
-                        |r| r.get(0),
-                    )
-                    .unwrap_or(0);
+        let cat_count: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM categories c
+                 WHERE c.world_id = ?1
+                   AND NOT EXISTS (
+                     SELECT 1 FROM pack_settings ps
+                     WHERE ps.pack_id = COALESCE(c.pack_id, '00_encarta_clasico') AND ps.enabled = 0
+                   )",
+                params![world_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
 
-                let art_count = if *world_id == "1121541368" {
-                    count_minigames(&state.pack_dir)
-                } else {
-                    0
-                };
+        let final_art_count = if *world_id == "1121541368" {
+            let mg_count = if classic_enabled {
+                count_minigames(&state.pack_dir)
+            } else {
+                0
+            };
+            article_count + mg_count
+        } else {
+            article_count
+        };
 
-                let (icon, color) = world_meta(world_id);
-                worlds.push(World {
-                    id: world_id.to_string(),
-                    name: world_name_fallback(world_id).to_string(),
-                    article_count: art_count,
-                    category_count: cat_count,
-                    icon: icon.to_string(),
-                    color: color.to_string(),
-                });
-            }
-        }
+        let (icon, color) = world_meta(world_id);
+        worlds.push(World {
+            id: world_id.to_string(),
+            name: world_name,
+            article_count: final_art_count,
+            category_count: cat_count,
+            icon: icon.to_string(),
+            color: color.to_string(),
+        });
     }
 
     Ok(worlds)
@@ -106,17 +186,30 @@ fn world_name_fallback(id: &str) -> &'static str {
     }
 }
 
-/// Devuelve todas las subcategorías de un mundo concreto
+/// Devuelve todas las subcategorías de un mundo concreto (de los paquetes activos)
 #[tauri::command]
 pub fn get_categories(world_id: String, state: State<AppState>) -> Result<Vec<Category>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let clean_id = world_id.trim().trim_matches('\'').trim_matches('"');
     let mut stmt = db
         .prepare(
-            "SELECT id, title, world_id, world_name, article_count
-             FROM categories
-             WHERE world_id = ?1
-             ORDER BY title",
+            "SELECT c.id, c.title, c.world_id, c.world_name,
+                    CASE WHEN c.article_count > 0 THEN c.article_count ELSE
+                      (SELECT COUNT(*) FROM articles a
+                       WHERE a.category_id = c.id
+                         AND NOT EXISTS (
+                           SELECT 1 FROM pack_settings ps
+                           WHERE ps.pack_id = COALESCE(a.pack_id, '00_encarta_clasico') AND ps.enabled = 0
+                         ))
+                    END as art_count,
+                    COALESCE(c.pack_id, '00_encarta_clasico') as pack_id
+             FROM categories c
+             WHERE c.world_id = ?1
+               AND NOT EXISTS (
+                 SELECT 1 FROM pack_settings ps
+                 WHERE ps.pack_id = COALESCE(c.pack_id, '00_encarta_clasico') AND ps.enabled = 0
+               )
+             ORDER BY c.title",
         )
         .map_err(|e| e.to_string())?;
 
@@ -128,6 +221,7 @@ pub fn get_categories(world_id: String, state: State<AppState>) -> Result<Vec<Ca
                 world_id: row.get(2)?,
                 world_name: row.get(3)?,
                 article_count: row.get(4)?,
+                pack_id: row.get(5)?,
             })
         })
         .map_err(|e| e.to_string())?
@@ -144,10 +238,14 @@ fn count_minigames(pack_dir: &std::path::Path) -> i64 {
             return v.len() as i64;
         }
     }
-    1011
+    if pack_dir.file_name().and_then(|n| n.to_str()) == Some("00_encarta_clasico") {
+        1011
+    } else {
+        0
+    }
 }
 
-/// Devuelve resúmenes de artículos para una subcategoría o un mundo temático
+/// Devuelve resúmenes de artículos para una subcategoría o un mundo temático (multipaquetes)
 #[tauri::command]
 pub fn get_articles_for_category(
     category_id: String,
@@ -155,22 +253,25 @@ pub fn get_articles_for_category(
 ) -> Result<Vec<ArticleSummary>, String> {
     let clean_id = category_id.trim().trim_matches('\'').trim_matches('"');
 
-    // Si se consulta el mundo "Juega y aprende" (1121541368), servir directamente los minijuegos
     if clean_id == "1121541368" {
         return get_minigames_as_articles(&state);
     }
 
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    let pack_dir = &state.pack_dir;
+    let packs_dir = &state.packs_dir;
 
     let mut stmt = db
         .prepare(
             "SELECT a.id, a.title, a.category_id, a.category_name, a.world_id, a.world_name,
                     a.preview, a.word_count, a.has_images, a.has_video, a.has_audio,
-                    m.thumb_path
+                    m.thumb_path, COALESCE(a.pack_id, '00_encarta_clasico') as pack_id
              FROM articles a
              LEFT JOIN media m ON m.article_id = a.id AND m.thumb_path IS NOT NULL
-             WHERE a.category_id = ?1 OR a.world_id = ?1
+             WHERE (a.category_id = ?1 OR a.world_id = ?1)
+               AND NOT EXISTS (
+                 SELECT 1 FROM pack_settings ps
+                 WHERE ps.pack_id = COALESCE(a.pack_id, '00_encarta_clasico') AND ps.enabled = 0
+               )
              GROUP BY a.id
              ORDER BY a.title",
         )
@@ -179,6 +280,7 @@ pub fn get_articles_for_category(
     let articles: Vec<ArticleSummary> = stmt
         .query_map(params![clean_id], |row| {
             let thumb_rel: Option<String> = row.get(11)?;
+            let pack_id: String = row.get(12)?;
             Ok(ArticleSummary {
                 id: row.get(0)?,
                 title: row.get(1)?,
@@ -191,9 +293,8 @@ pub fn get_articles_for_category(
                 has_images: row.get::<_, i64>(8).unwrap_or(0) == 1,
                 has_video: row.get::<_, i64>(9).unwrap_or(0) == 1,
                 has_audio: row.get::<_, i64>(10).unwrap_or(0) == 1,
-                thumb_path: thumb_rel.map(|p| {
-                    pack_dir.join(p).to_string_lossy().to_string()
-                }),
+                thumb_path: thumb_rel.map(|p| resolve_pack_file(packs_dir, &pack_id, &p)),
+                pack_id,
             })
         })
         .map_err(|e| e.to_string())?
@@ -462,27 +563,92 @@ fn get_minigames_as_articles(state: &State<AppState>) -> Result<Vec<ArticleSumma
             has_video: false,
             has_audio: false,
             thumb_path: None,
+            pack_id: "00_encarta_clasico".to_string(),
         })
         .collect();
     Ok(summaries)
 }
 
-/// Carga el artículo completo desde su JSON en disco
+/// Resuelve el archivo JSON de un artículo en cualquier paquete instalado dentro de packs_dir
+fn find_article_json_path(
+    packs_dir: &std::path::Path,
+    clean_id: &str,
+    db_row: Option<(String, String)>,
+) -> Option<(std::path::PathBuf, String)> {
+    if let Some((db_path, pack_id)) = db_row {
+        let p_rel = db_path.trim().trim_start_matches('/');
+        let direct = if p_rel.starts_with("packs/") {
+            packs_dir.join(p_rel.trim_start_matches("packs/"))
+        } else {
+            packs_dir.join(&pack_id).join(p_rel)
+        };
+        if direct.is_file() {
+            return Some((direct, pack_id));
+        }
+        let fallback = packs_dir.join(&pack_id).join(format!("articles/{}.json", clean_id));
+        if fallback.is_file() {
+            return Some((fallback, pack_id));
+        }
+    }
+
+    let classic = packs_dir.join(format!("00_encarta_clasico/articles/{}.json", clean_id));
+    if classic.is_file() {
+        return Some((classic, "00_encarta_clasico".to_string()));
+    }
+
+    if let Ok(entries) = std::fs::read_dir(packs_dir) {
+        for entry in entries.flatten() {
+            let p_dir = entry.path();
+            if !p_dir.is_dir() {
+                continue;
+            }
+            let cand = p_dir.join(format!("articles/{}.json", clean_id));
+            if cand.is_file() {
+                let pid = p_dir
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("00_encarta_clasico")
+                    .to_string();
+                return Some((cand, pid));
+            }
+        }
+    }
+    None
+}
+
+/// Carga el artículo completo desde su JSON en disco (multipaquetes)
 #[tauri::command]
 pub fn get_article(article_id: String, state: State<AppState>) -> Result<Article, String> {
-    let pack_dir = &state.pack_dir;
+    let packs_dir = &state.packs_dir;
     let clean_id = article_id.trim().trim_matches('\'').trim_matches('"');
-    let article_file = pack_dir.join(format!("articles/{}.json", clean_id));
 
-    if !article_file.exists() {
-        return Err(format!("Artículo no encontrado: {:?}", article_file));
-    }
+    let db_row = if let Ok(db) = state.db.lock() {
+        db.query_row(
+            "SELECT path, COALESCE(pack_id, '00_encarta_clasico') FROM articles WHERE id = ?1 LIMIT 1",
+            params![clean_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .ok()
+    } else {
+        None
+    };
+
+    let (article_file, resolved_pack_id) = find_article_json_path(packs_dir, clean_id, db_row)
+        .ok_or_else(|| format!("Artículo no encontrado: {}", clean_id))?;
 
     let content = std::fs::read_to_string(&article_file)
         .map_err(|e| format!("Error leyendo artículo: {}", e))?;
 
     let v: Value = serde_json::from_str(&content)
         .map_err(|e| format!("Error parseando JSON: {}", e))?;
+
+    let pack_id = v["pack_id"]
+        .as_str()
+        .map(|s| s.to_string())
+        .unwrap_or(resolved_pack_id);
+    let pack_dir = packs_dir.join(&pack_id);
+    let pack_name = read_pack_manifest(&pack_dir)
+        .and_then(|m| m["name"].as_str().map(|s| s.to_string()));
 
     let media_refs = v["media_refs"]
         .as_array()
@@ -498,12 +664,8 @@ pub fn get_article(article_id: String, state: State<AppState>) -> Result<Article
                         title: m["title"].as_str().unwrap_or("").to_string(),
                         caption: m["caption"].as_str().map(|s| s.to_string()),
                         credit: m["credit"].as_str().map(|s| s.to_string()),
-                        file_path: file_rel.map(|p| {
-                            pack_dir.join(p).to_string_lossy().to_string()
-                        }),
-                        thumb_path: thumb_rel.map(|p| {
-                            pack_dir.join(p).to_string_lossy().to_string()
-                        }),
+                        file_path: file_rel.map(|p| resolve_pack_file(packs_dir, &pack_id, p)),
+                        thumb_path: thumb_rel.map(|p| resolve_pack_file(packs_dir, &pack_id, p)),
                     }
                 })
                 .collect()
@@ -511,7 +673,7 @@ pub fn get_article(article_id: String, state: State<AppState>) -> Result<Article
         .unwrap_or_default();
 
     Ok(Article {
-        id: v["id"].as_str().unwrap_or(&clean_id).to_string(),
+        id: v["id"].as_str().unwrap_or(clean_id).to_string(),
         title: v["title"].as_str().unwrap_or("").to_string(),
         category_id: v["category_id"].as_str().unwrap_or("").to_string(),
         category_name: v["category_name"].as_str().unwrap_or("").to_string(),
@@ -521,10 +683,12 @@ pub fn get_article(article_id: String, state: State<AppState>) -> Result<Article
         word_count: v["word_count"].as_i64(),
         html: v["html"].as_str().unwrap_or("").to_string(),
         media_refs,
+        pack_id,
+        pack_name,
     })
 }
 
-/// Búsqueda de texto completo FTS5 con snippets resaltados
+/// Búsqueda de texto completo FTS5 multipaquete con snippets resaltados
 #[tauri::command]
 pub fn search_articles(
     query: String,
@@ -535,7 +699,7 @@ pub fn search_articles(
     }
 
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    let pack_dir = &state.pack_dir;
+    let packs_dir = &state.packs_dir;
 
     let fts_query = sanitize_fts_query(&query);
 
@@ -547,11 +711,16 @@ pub fn search_articles(
             a.world_name,
             snippet(articles_fts, 3, '<mark>', '</mark>', '…', 20) as snippet,
             a.has_images,
-            m.thumb_path
+            m.thumb_path,
+            COALESCE(a.pack_id, '00_encarta_clasico') as pack_id
          FROM articles_fts f
          JOIN articles a ON a.id = f.id
          LEFT JOIN media m ON m.article_id = f.id AND m.thumb_path IS NOT NULL
          WHERE articles_fts MATCH ?1
+           AND NOT EXISTS (
+             SELECT 1 FROM pack_settings ps
+             WHERE ps.pack_id = COALESCE(a.pack_id, '00_encarta_clasico') AND ps.enabled = 0
+           )
          GROUP BY f.id
          ORDER BY rank
          LIMIT 50",
@@ -560,6 +729,7 @@ pub fn search_articles(
     let results = stmt
         .query_map(params![fts_query], |row| {
             let thumb_rel: Option<String> = row.get(6)?;
+            let pack_id: String = row.get(7)?;
             Ok(SearchResult {
                 id: row.get(0)?,
                 title: row.get(1)?,
@@ -567,9 +737,8 @@ pub fn search_articles(
                 world_name: row.get(3)?,
                 snippet: row.get(4)?,
                 has_images: row.get::<_, i64>(5).unwrap_or(0) == 1,
-                thumb_path: thumb_rel.map(|p| {
-                    pack_dir.join(p).to_string_lossy().to_string()
-                }),
+                thumb_path: thumb_rel.map(|p| resolve_pack_file(packs_dir, &pack_id, &p)),
+                pack_id,
             })
         })
         .map_err(|e| e.to_string())?
@@ -593,30 +762,48 @@ fn sanitize_fts_query(q: &str) -> String {
     words.join(" ")
 }
 
-/// Resuelve una ruta relativa del paquete a ruta absoluta
+/// Resuelve una ruta relativa de paquete a ruta absoluta en disco
 #[tauri::command]
 pub fn resolve_media_path(relative_path: String, state: State<AppState>) -> Result<String, String> {
-    let abs = state.pack_dir.join(&relative_path);
-    if abs.exists() {
-        Ok(abs.to_string_lossy().to_string())
-    } else {
-        Err(format!("Archivo multimedia no encontrado: {}", relative_path))
+    let clean = relative_path.trim().trim_start_matches('/');
+    if clean.starts_with("packs/") {
+        let abs = state.packs_dir.join(clean.trim_start_matches("packs/"));
+        if abs.exists() {
+            return Ok(abs.to_string_lossy().to_string());
+        }
     }
+    let abs_classic = state.pack_dir.join(clean);
+    if abs_classic.exists() {
+        return Ok(abs_classic.to_string_lossy().to_string());
+    }
+    if let Ok(entries) = std::fs::read_dir(&state.packs_dir) {
+        for entry in entries.flatten() {
+            let cand = entry.path().join(clean);
+            if cand.exists() {
+                return Ok(cand.to_string_lossy().to_string());
+            }
+        }
+    }
+    Err(format!("Archivo multimedia no encontrado: {}", relative_path))
 }
 
-/// Devuelve artículos variados para la pantalla de inicio
+/// Devuelve artículos variados de los paquetes activos
 #[tauri::command]
 pub fn get_recent_articles(state: State<AppState>) -> Result<Vec<ArticleSummary>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    let pack_dir = &state.pack_dir;
+    let packs_dir = &state.packs_dir;
 
     let mut stmt = db.prepare(
         "SELECT a.id, a.title, a.category_id, a.category_name, a.world_id, a.world_name,
                 a.preview, a.word_count, a.has_images, a.has_video, a.has_audio,
-                m.thumb_path
+                m.thumb_path, COALESCE(a.pack_id, '00_encarta_clasico') as pack_id
          FROM articles a
          LEFT JOIN media m ON m.article_id = a.id AND m.thumb_path IS NOT NULL
          WHERE a.has_images = 1
+           AND NOT EXISTS (
+             SELECT 1 FROM pack_settings ps
+             WHERE ps.pack_id = COALESCE(a.pack_id, '00_encarta_clasico') AND ps.enabled = 0
+           )
          GROUP BY a.world_id
          ORDER BY RANDOM()
          LIMIT 10",
@@ -625,6 +812,7 @@ pub fn get_recent_articles(state: State<AppState>) -> Result<Vec<ArticleSummary>
     let articles = stmt
         .query_map([], |row| {
             let thumb_rel: Option<String> = row.get(11)?;
+            let pack_id: String = row.get(12)?;
             Ok(ArticleSummary {
                 id: row.get(0)?,
                 title: row.get(1)?,
@@ -637,9 +825,8 @@ pub fn get_recent_articles(state: State<AppState>) -> Result<Vec<ArticleSummary>
                 has_images: row.get::<_, i64>(8).unwrap_or(0) == 1,
                 has_video: row.get::<_, i64>(9).unwrap_or(0) == 1,
                 has_audio: row.get::<_, i64>(10).unwrap_or(0) == 1,
-                thumb_path: thumb_rel.map(|p| {
-                    pack_dir.join(p).to_string_lossy().to_string()
-                }),
+                thumb_path: thumb_rel.map(|p| resolve_pack_file(packs_dir, &pack_id, &p)),
+                pack_id,
             })
         })
         .map_err(|e| e.to_string())?
@@ -915,63 +1102,169 @@ pub struct AppInfo {
     pub total_categories: i64,
     pub total_minigames: i64,
     pub pack_path: String,
+    pub packs_count: i64,
+    pub active_packs_count: i64,
 }
 
-/// Devuelve información de versión de la aplicación, stack nativo y estado del paquete instalado
+fn collect_installed_packs(conn: &Connection, packs_dir: &std::path::Path) -> Vec<PackInfo> {
+    let mut packs = Vec::new();
+    if !packs_dir.is_dir() {
+        return packs;
+    }
+
+    if let Ok(entries) = std::fs::read_dir(packs_dir) {
+        for entry in entries.flatten() {
+            let p_dir = entry.path();
+            if !p_dir.is_dir() {
+                continue;
+            }
+            let manifest_path = p_dir.join("manifest.json");
+            if !manifest_path.is_file() {
+                continue;
+            }
+            let folder_name = p_dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
+            let manifest = read_pack_manifest(&p_dir);
+            let m_ref = manifest.as_ref();
+
+            let pack_id = m_ref
+                .and_then(|v| v["pack_id"].as_str())
+                .unwrap_or(&folder_name)
+                .to_string();
+            let raw_name = m_ref
+                .and_then(|v| v["name"].as_str())
+                .unwrap_or(&pack_id);
+            let name = if pack_id == "00_encarta_clasico" {
+                "IntiEncarta Clásico".to_string()
+            } else {
+                raw_name.to_string()
+            };
+            let version = m_ref
+                .and_then(|v| v["version"].as_str())
+                .unwrap_or("1.0.0")
+                .to_string();
+            let language = m_ref
+                .and_then(|v| v["language"].as_str())
+                .unwrap_or("es-ES")
+                .to_string();
+            let description = m_ref
+                .and_then(|v| v["description"].as_str())
+                .unwrap_or("")
+                .to_string();
+            let author = m_ref
+                .and_then(|v| v["author"].as_str())
+                .unwrap_or("Comunidad IntiEncarta")
+                .to_string();
+
+            let enabled = is_pack_enabled(conn, &pack_id);
+
+            let db_articles: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM articles WHERE COALESCE(pack_id, '00_encarta_clasico') = ?1",
+                    params![&pack_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            let db_categories: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM categories WHERE COALESCE(pack_id, '00_encarta_clasico') = ?1",
+                    params![&pack_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+
+            let stat_articles = m_ref
+                .and_then(|v| v["stats"]["total_articles_indexed"].as_i64())
+                .unwrap_or(0);
+            let stat_categories = m_ref
+                .and_then(|v| v["stats"]["total_categories"].as_i64())
+                .unwrap_or(0);
+
+            let total_minigames = count_minigames(&p_dir);
+
+            packs.push(PackInfo {
+                is_builtin_classic: pack_id == "00_encarta_clasico",
+                pack_id,
+                name,
+                version,
+                language,
+                description,
+                author,
+                enabled,
+                total_articles: if db_articles > 0 { db_articles } else { stat_articles },
+                total_categories: if db_categories > 0 { db_categories } else { stat_categories },
+                total_minigames,
+            });
+        }
+    }
+
+    packs.sort_by(|a, b| a.pack_id.cmp(&b.pack_id));
+    packs
+}
+
+/// Lista todos los paquetes de contenido instalados en packs/ con su estado activo
+#[tauri::command]
+pub fn get_packs(state: State<AppState>) -> Result<Vec<PackInfo>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    Ok(collect_installed_packs(&db, &state.packs_dir))
+}
+
+/// Activa o desactiva un paquete de contenido y persiste el estado en catalog.db
+#[tauri::command]
+pub fn toggle_pack(
+    pack_id: String,
+    enabled: bool,
+    state: State<AppState>,
+) -> Result<Vec<PackInfo>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let val = if enabled { 1_i64 } else { 0_i64 };
+    db.execute(
+        "INSERT INTO pack_settings (pack_id, enabled) VALUES (?1, ?2)
+         ON CONFLICT(pack_id) DO UPDATE SET enabled = excluded.enabled",
+        params![pack_id.trim(), val],
+    )
+    .map_err(|e| format!("Error actualizando estado de paquete: {}", e))?;
+
+    Ok(collect_installed_packs(&db, &state.packs_dir))
+}
+
+/// Devuelve información de versión de la aplicación, stack nativo y estado agregado de paquetes
 #[tauri::command]
 pub fn get_app_info(state: State<AppState>) -> Result<AppInfo, String> {
-    let pack_dir = &state.pack_dir;
-    let manifest_path = pack_dir.join("manifest.json");
-    let manifest: Option<Value> = std::fs::read_to_string(&manifest_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok());
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let packs = collect_installed_packs(&db, &state.packs_dir);
 
-    let (db_articles, db_categories) = if let Ok(db) = state.db.lock() {
-        let arts: i64 = db
-            .query_row("SELECT COUNT(*) FROM articles", [], |r| r.get(0))
-            .unwrap_or(0);
-        let cats: i64 = db
-            .query_row("SELECT COUNT(*) FROM categories", [], |r| r.get(0))
-            .unwrap_or(0);
-        (arts, cats)
-    } else {
-        (0, 0)
-    };
+    let packs_count = packs.len() as i64;
+    let active_packs: Vec<&PackInfo> = packs.iter().filter(|p| p.enabled).collect();
+    let active_packs_count = active_packs.len() as i64;
 
-    let m_ref = manifest.as_ref();
-    let pack_id = m_ref
-        .and_then(|v| v["pack_id"].as_str())
-        .unwrap_or("00_encarta_clasico")
-        .to_string();
-    let pack_name = m_ref
-        .and_then(|v| v["name"].as_str())
-        .unwrap_or("Paquete clásico")
-        .to_string();
-    let pack_version = m_ref
-        .and_then(|v| v["version"].as_str())
-        .unwrap_or("1.0.0")
-        .to_string();
-    let stat_articles = m_ref
-        .and_then(|v| v["stats"]["total_articles_indexed"].as_i64())
-        .unwrap_or(0);
-    let stat_categories = m_ref
-        .and_then(|v| v["stats"]["total_categories"].as_i64())
-        .unwrap_or(0);
-    let total_minigames = count_minigames(pack_dir);
+    let total_articles: i64 = active_packs.iter().map(|p| p.total_articles).sum();
+    let total_categories: i64 = active_packs.iter().map(|p| p.total_categories).sum();
+    let total_minigames: i64 = active_packs.iter().map(|p| p.total_minigames).sum();
+
+    let primary = packs
+        .iter()
+        .find(|p| p.pack_id == "00_encarta_clasico")
+        .or_else(|| packs.first());
 
     Ok(AppInfo {
         app_name: "IntiEncarta".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH),
         stack: "Tauri v2 · Rust + TypeScript + SQLite FTS5 + Ruffle WASM".to_string(),
-        pack_id,
-        pack_name,
-        pack_version,
-        pack_installed: manifest_path.exists() && db_articles > 0,
-        total_articles: if db_articles > 0 { db_articles } else { stat_articles },
-        total_categories: if db_categories > 0 { db_categories } else { stat_categories },
+        pack_id: primary.map(|p| p.pack_id.clone()).unwrap_or_else(|| "00_encarta_clasico".to_string()),
+        pack_name: primary.map(|p| p.name.clone()).unwrap_or_else(|| "IntiEncarta Clásico".to_string()),
+        pack_version: primary.map(|p| p.version.clone()).unwrap_or_else(|| "1.0.0".to_string()),
+        pack_installed: !packs.is_empty(),
+        total_articles,
+        total_categories,
         total_minigames,
-        pack_path: pack_dir.to_string_lossy().to_string(),
+        pack_path: state.packs_dir.to_string_lossy().to_string(),
+        packs_count,
+        active_packs_count,
     })
 }
 

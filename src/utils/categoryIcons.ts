@@ -41,7 +41,11 @@ export function getSubcategoryIconHtml(id: string, title: string): string {
   }
   const t = title.toLowerCase();
   let emoji = "📄";
-  if (t.includes("país")) emoji = "🏳️";
+  if (t.includes("programación") || t.includes("código") || t.includes("software")) emoji = "💻";
+  else if (t.includes("robótica") || t.includes("robot")) emoji = "🤖";
+  else if (t.includes("astronom") || t.includes("espacial") || t.includes("cosmos")) emoji = "🔭";
+  else if (t.includes("ecolog") || t.includes("renovable") || t.includes("sostenib")) emoji = "🌱";
+  else if (t.includes("país")) emoji = "🏳️";
   else if (t.includes("ciudad")) emoji = "🏙️";
   else if (t.includes("ambiente")) emoji = "🌿";
   else if (t.includes("vida")) emoji = "🧬";

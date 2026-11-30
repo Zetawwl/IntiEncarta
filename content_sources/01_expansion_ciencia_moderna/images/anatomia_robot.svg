@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500">
+  <rect width="800" height="500" rx="24" fill="#f8fafc"/>
+  <text x="400" y="45" text-anchor="middle" font-family="sans-serif" font-size="25" font-weight="bold" fill="#0f172a">Arquitectura interna de un robot</text>
+
+  <!-- Cuerpo del robot -->
+  <rect x="330" y="100" width="140" height="105" rx="22" fill="#93c5fd" stroke="#1d4ed8" stroke-width="4"/>
+  <circle cx="372" cy="145" r="16" fill="#ffffff" stroke="#1e40af" stroke-width="3"/>
+  <circle cx="428" cy="145" r="16" fill="#ffffff" stroke="#1e40af" stroke-width="3"/>
+  <circle cx="372" cy="145" r="7" fill="#0f172a"/>
+  <circle cx="428" cy="145" r="7" fill="#0f172a"/>
+  <line x1="400" y1="70" x2="400" y2="100" stroke="#1e40af" stroke-width="5"/>
+  <circle cx="400" cy="68" r="9" fill="#f59e0b"/>
+
+  <rect x="310" y="218" width="180" height="150" rx="20" fill="#bfdbfe" stroke="#1d4ed8" stroke-width="4"/>
+  <rect x="342" y="246" width="116" height="84" rx="10" fill="#1e293b" stroke="#64748b" stroke-width="3"/>
+  <text x="400" y="284" text-anchor="middle" font-family="monospace" font-size="16" font-weight="bold" fill="#86efac">CPU</text>
+  <text x="400" y="308" text-anchor="middle" font-family="monospace" font-size="13" fill="#e2e8f0">Controlador</text>
+
+  <!-- Brazos / Ruedas -->
+  <rect x="255" y="232" width="45" height="90" rx="12" fill="#60a5fa" stroke="#1d4ed8" stroke-width="3"/>
+  <rect x="500" y="232" width="45" height="90" rx="12" fill="#60a5fa" stroke="#1d4ed8" stroke-width="3"/>
+  <rect x="328" y="376" width="52" height="58" rx="10" fill="#334155"/>
+  <rect x="420" y="376" width="52" height="58" rx="10" fill="#334155"/>
+
+  <!-- Etiquetas izquierda/derecha -->
+  <rect x="36" y="106" width="230" height="95" rx="14" fill="#dcfce7" stroke="#15803d" stroke-width="2.5"/>
+  <text x="151" y="136" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="bold" fill="#14532d">1. SENSORES (Entrada)</text>
+  <text x="151" y="162" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#166534">Cámaras, ultrasonido,</text>
+  <text x="151" y="182" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#166534">tacto, luz y giroscopio</text>
+  <line x1="266" y1="150" x2="328" y2="150" stroke="#15803d" stroke-width="3" stroke-dasharray="6 4"/>
+
+  <rect x="534" y="190" width="230" height="105" rx="14" fill="#fef3c7" stroke="#d97706" stroke-width="2.5"/>
+  <text x="649" y="220" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="bold" fill="#92400e">2. CONTROLADOR</text>
+  <text x="649" y="246" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#78350f">Microprocesador que lee</text>
+  <text x="649" y="266" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#78350f">sensores y ejecuta el programa</text>
+  <line x1="460" y1="286" x2="534" y2="255" stroke="#d97706" stroke-width="3" stroke-dasharray="6 4"/>
+
+  <rect x="534" y="330" width="230" height="105" rx="14" fill="#fee2e2" stroke="#dc2626" stroke-width="2.5"/>
+  <text x="649" y="360" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="bold" fill="#991b1b">3. ACTUADORES (Salida)</text>
+  <text x="649" y="386" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#7f1d1d">Motores eléctricos, pinzas,</text>
+  <text x="649" y="406" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#7f1d1d">ruedas y altavoces</text>
+  <line x1="472" y1="398" x2="534" y2="386" stroke="#dc2626" stroke-width="3" stroke-dasharray="6 4"/>
+</svg>
